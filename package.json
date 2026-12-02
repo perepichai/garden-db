@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "supabase": "^3.5.0"
+  },
+  "dependencies": {
+    "csv-parse": "^7.0.3"
   }
 }

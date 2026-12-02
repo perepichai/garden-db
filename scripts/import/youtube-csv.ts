@@ -1,0 +1,475 @@
+// Adapter: YouTube spreadsheet exports (answers / transcripts / videos CSV + handbook.md)
+// -> common document schema. All source-specific knowledge lives in sources/<id>.config.ts.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  anonymize, cleanText, parseClock, parseMdLink, readCsv, sha256, splitList, uniq, youtubeId,
+  type ColumnCheck, type Row,
+} from '../lib/common.ts';
+import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
+
+type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
+
+export interface PreparedDoc {
+  source_id: string; source_doc_id: string; legacy_no: string | null; doc_type: string;
+  question: string | null; text_original: string; text_clean: string;
+  key_facts: string | null; context: string | null; low_info: boolean;
+  crops: string[]; categories: string[]; varieties: string[]; rootstocks: string[]; terms: string[];
+  language: string; fts_config: string;
+  media_ref: string | null; // YouTube video id (media items are identified by it, never by row number)
+  url: string | null;
+  timestamp_start: number | null; timestamp_end: number | null;
+  date: string | null; date_approx: boolean; speaker: string | null; content_hash: string;
+  is_hidden: boolean; duplicate_of: string | null; // duplicate_of = source_doc_id of the kept version
+}
+export interface PreparedVideo {
+  source_id: string; source_media_id: string; title: string; url: string; kind: string;
+  published_at: string | null; meta: Record<string, unknown>;
+}
+export interface PreparedDispute {
+  topic: string; crop: string; status: 'open'; versions: { position: string }[];
+  answer_nos: string[]; video_nos: string[]; video_ids: string[]; section: string;
+}
+
+const nz = (s: string | undefined | null): string | null => (s && s.trim() ? s.trim() : null);
+
+export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<string>, extraSynonyms: SynonymSeed[] = []) {
+  const id = config.id;
+  const report: Record<string, unknown> = {};
+  const checks: ColumnCheck[] = [];
+  const anon = (s: string) => anonymize(s, config.anonymize.ownHandles, config.anonymize.mentionReplacement);
+  const clean = (s: string) => cleanText(s, config.cleaning.removePatterns);
+  const topEntries = (m: Map<string, number>, n: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n);
+
+  // ---- vocab lookups -------------------------------------------------------
+  const lookup = new Map<string, SynonymSeed>();
+  for (const s of [...synonymsSeed, ...extraSynonyms]) for (const v of [s.canonical.toLowerCase(), ...s.variants]) lookup.set(v.toLowerCase(), s);
+  const unmappedEntities = new Map<string, number>();
+  const classify = (cell: string) => {
+    const out = { varieties: [] as string[], rootstocks: [] as string[], terms: [] as string[] };
+    for (const raw of splitList(cell)) {
+      const t = raw.replace(/\s+/g, ' ');
+      if (/^[\s—–-]*$/.test(t) || /^[\d\s.,×x]+$/.test(t)) continue; // dashes / bare numbers are noise
+      const parts = [t, ...(t.match(/^(.*?)\s*\((.*)\)$/)?.slice(1, 3) ?? [])].map((x) => x.trim().toLowerCase());
+      const hit = parts.map((p) => lookup.get(p)).find(Boolean);
+      if (hit) {
+        const bucket = hit.entity_type === 'variety' ? 'varieties' : hit.entity_type === 'rootstock' ? 'rootstocks' : 'terms';
+        out[bucket].push(hit.canonical);
+      } else {
+        out.terms.push(t);
+        const k = t.toLowerCase();
+        unmappedEntities.set(k, (unmappedEntities.get(k) ?? 0) + 1);
+      }
+    }
+    return { varieties: uniq(out.varieties), rootstocks: uniq(out.rootstocks), terms: uniq(out.terms) };
+  };
+
+  // categories: primary first; extras never add 'other'; informationless values are ignored
+  const ignoreCat = new Set<string>(config.ignoreCategoryValues);
+  const catMap = config.categoryMap as Record<string, string>;
+  const unmappedCategories = new Map<string, number>();
+  const lookupCat = (name: string) => catMap[name] ?? catMap[name.replace(/\s*\(.*\)\s*$/, '').trim()];
+  const mapCategories = (primary: string, extra: string) => {
+    const out: string[] = [];
+    const p = primary.trim();
+    if (p && !ignoreCat.has(p)) {
+      const s = lookupCat(p);
+      if (s) out.push(s); else unmappedCategories.set(p, (unmappedCategories.get(p) ?? 0) + 1);
+    }
+    for (const n of extra.split(';').map((x) => x.trim()).filter(Boolean)) {
+      if (ignoreCat.has(n)) continue;
+      const s = lookupCat(n);
+      if (!s) unmappedCategories.set(n, (unmappedCategories.get(n) ?? 0) + 1);
+      else if (s !== 'other') out.push(s);
+    }
+    return uniq(out.length ? out : ['other']);
+  };
+
+  // crops: keyword detection; default only when nothing is found
+  const cropRes = Object.entries(config.cropPatterns).map(([slug, p]) => [slug, new RegExp(p, 'iu')] as const);
+  const exclRes = config.cropTextExclusions.map((p) => new RegExp(p, 'giu'));
+  const stripExcluded = (text: string) => exclRes.reduce((t, re) => t.replace(re, ' '), text);
+  const detectCrops = (text: string) => {
+    const t = stripExcluded(text);
+    return cropRes.filter(([, re]) => re.test(t)).map(([s]) => s);
+  };
+  const generalCulture: string[] = [];
+  const unmappedCultures = new Map<string, number>();
+  const cropsFromCulture = (culture: string | undefined, no: string) => {
+    if (!culture) return [config.defaults.crop];
+    const found = detectCrops(culture);
+    if (found.length) return found;
+    if (config.generalCropWords.some((w) => culture.toLowerCase().includes(w))) {
+      generalCulture.push(no);
+      return [config.generalCropSlug];
+    }
+    unmappedCultures.set(culture, (unmappedCultures.get(culture) ?? 0) + 1);
+    return [config.defaults.crop];
+  };
+
+  // ---- videos: merge duplicate rows by YouTube id ----------------------------
+  const vRead = readCsv(join(dataDir, config.files.videos), config.columns.videos);
+  checks.push({ ...vRead.check, file: config.files.videos });
+  const rowsById = new Map<string, Row[]>();
+  const brokenLinks: string[] = [];
+  for (const r of vRead.rows) {
+    const vid = youtubeId(r.url);
+    if (!vid) { brokenLinks.push(`videos №${r.no}`); continue; }
+    rowsById.set(vid, [...(rowsById.get(vid) ?? []), r]);
+  }
+  const videos: PreparedVideo[] = [];
+  const idByNo = new Map<string, string>(); // any legacy row number -> YouTube id
+  const mergeLog: { youtube_id: string; kept_no: string; merged_nos: string[] }[] = [];
+  const isShortRow = (r: Row) => /shorts/i.test(r.origin) || Number(r.no) >= config.shortsFromNo;
+  for (const [vid, rs] of rowsById) {
+    const primary = rs.find((x) => !/shorts/i.test(x.origin)) ?? rs[0]; // playlist row wins
+    rs.forEach((x) => idByNo.set(x.no, vid));
+    if (rs.length > 1) mergeLog.push({ youtube_id: vid, kept_no: primary.no, merged_nos: rs.filter((x) => x !== primary).map((x) => x.no) });
+    const approxYear = primary.published_at.match(/≈\s*(\d{4})/)?.[1];
+    videos.push({
+      source_id: id, source_media_id: vid, title: clean(primary.title), url: primary.url,
+      kind: rs.length === 1 && isShortRow(primary) ? 'short' : /shorts/i.test(primary.origin) ? 'short' : 'video',
+      published_at: /^\d{4}-\d{2}-\d{2}$/.test(primary.published_at) ? primary.published_at : null,
+      meta: {
+        legacy_nos: rs.map((x) => x.no), origin: primary.origin,
+        comments_total: Number(primary.comments_total) || null, author_replies: Number(primary.author_replies) || null,
+        status: primary.status, transcript_status: primary.transcript_status, processed_at: primary.processed_at,
+        transcript_summary: primary.transcript_summary || null,
+        published_year_approx: approxYear ? Number(approxYear) : null,
+      },
+    });
+  }
+  const videoIds = new Set(videos.map((v) => v.source_media_id));
+  const mergedIds = new Set(mergeLog.map((m) => m.youtube_id));
+  const nonPrimaryNos = new Set(mergeLog.flatMap((m) => m.merged_nos));
+
+  // ---- documents ---------------------------------------------------------------
+  const docs: PreparedDoc[] = [];
+  const seen = new Map<string, { no: string; url: string | null }>();
+    const dupCross: string[] = [];
+  const emptyRecords: string[] = [];
+  const noContext: string[] = [];
+  const unknownVideo: string[] = [];
+  const videoConflicts: string[] = [];
+  const badDates: string[] = [];
+  const timeMismatch: string[] = [];
+  const timeBad: string[] = [];
+  const phoneFlagged: string[] = [];
+  const serviceNotes: string[] = [];
+  const lowInfoList: string[] = [];
+  const shortKept: string[] = [];
+  const timestampOnly: string[] = [];
+  const authorComments: string[] = [];
+  const phoneRedacted: Record<string, number> = {};
+  const fragVideoNo = new Map<string, string>(); // fragment row no -> the video row no written in the sheet
+  let relinkedReplies = 0;
+  let relinkedFragments = 0;
+
+  const idCollisions: string[] = [];
+  const usedIds = new Set<string>();
+  // On a collision the id gets a stable suffix from the source row number (not from processing order).
+  const uniqueId = (base: string, legacyNo: string) => {
+    let idv = base;
+    if (usedIds.has(idv)) { idCollisions.push(`${base} (row ${legacyNo})`); idv = `${base}~${legacyNo}`; }
+    usedIds.add(idv);
+    return idv;
+  };
+  const sameText: { a: string; b: string }[] = [];
+  const push = (d: Omit<PreparedDoc, 'content_hash' | 'is_hidden' | 'duplicate_of'>, url: string | null) => {
+    const content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
+    const label = `${d.doc_type} №${d.legacy_no}`;
+    const prev = seen.get(content_hash);
+    if (prev) sameText.push({ a: prev.no, b: label }); // identical text, different record: BOTH are kept
+    else seen.set(content_hash, { no: label, url });
+    if (otherSourceHashes.has(content_hash)) dupCross.push(label);
+    docs.push({ ...d, content_hash, is_hidden: false, duplicate_of: null });
+  };
+  const phoneRe = /(\+?\d[\d\s\-()]{8,}\d)/;
+  const SERVICE = new RegExp(config.cleaning.removePatterns.join('|'), 'iu');
+  const redactRe = new RegExp(config.phoneRedaction.pattern, 'gu');
+  const authorCommentRe = new RegExp(config.authorCommentQuestionPattern, 'u');
+
+  // ---- answers -------------------------------------------------------------
+  const aRead = readCsv(join(dataDir, config.files.answers), config.columns.answers);
+  checks.push({ ...aRead.check, file: config.files.answers });
+  const cropSamples: { no: string; crops: string[]; hit: string }[] = [];
+  const cropCounts = new Map<string, number>();
+  for (const r of aRead.rows) {
+    if (!r.answer) { emptyRecords.push(`answer №${r.no} (no answer text)`); continue; }
+    if (SERVICE.test([r.question, r.answer, r.key_facts, r.thread_context].join(' '))) serviceNotes.push(`answer №${r.no}`);
+    const m = r.date.match(/^≈(\d{2})\.(\d{4})$/);
+    if (!m) badDates.push(`answer №${r.no}: "${r.date}"`);
+
+    const vid = youtubeId(parseMdLink(r.video)?.url);
+    if (!vid || !videoIds.has(vid)) unknownVideo.push(`answer №${r.no}`);
+    else if (mergedIds.has(vid)) relinkedReplies++;
+    const answerUrl = parseMdLink(r.answer_url)?.url ?? null;
+    if (!answerUrl) brokenLinks.push(`answer №${r.no} (answer_url)`);
+
+    // question: empty -> null; "— (own comment ...)" -> author_comment
+    const isAuthorComment = authorCommentRe.test(r.question);
+    if (isAuthorComment) authorComments.push(r.no);
+    const question = isAuthorComment ? null : nz(clean(anon(r.question)));
+    if (!r.thread_context && !isAuthorComment && question) noContext.push(r.no);
+
+    let textOriginal = anon(r.answer);
+    let textClean = clean(textOriginal);
+    let keyFacts = nz(clean(anon(r.key_facts)));
+    let context = nz([r.thread_context, r.clarifications].filter(Boolean).map((x) => clean(anon(x))).join('\n\n'));
+    let questionOut = question;
+
+    // the author's own business phone: redacted everywhere except text_original
+    if (config.phoneRedaction.answerNos.includes(r.no)) {
+      const ph = config.phoneRedaction.placeholder;
+      let n = 0;
+      const red = (s: string | null) => (s == null ? s : s.replace(redactRe, () => { n++; return ph; }));
+      textClean = red(textClean) as string; keyFacts = red(keyFacts); context = red(context); questionOut = red(questionOut);
+      phoneRedacted[`answer №${r.no}`] = n;
+    } else if ([textOriginal, r.question, context ?? ''].some((x) => phoneRe.test(x))) {
+      phoneFlagged.push(`answer №${r.no}`);
+    }
+
+    // reply that is only a clock value -> link to that video moment
+    let url = answerUrl;
+    let tsStart: number | null = null;
+    let isTimestampOnly = false;
+    if (/^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(r.answer) && vid) {
+      const sec = parseClock(r.answer.trim());
+      if (sec != null) {
+        isTimestampOnly = true; tsStart = sec; url = `https://www.youtube.com/watch?v=${vid}&t=${sec}s`;
+        timestampOnly.push(`answer №${r.no} -> ${sec}s`);
+      }
+    }
+
+    // short replies: keep; low_info only when the question gives no context
+    const short = textClean.length < config.lowInfo.maxAnswerChars;
+    const vague = !questionOut || questionOut.length < config.lowInfo.minQuestionChars;
+    const lowInfo = short && !isTimestampOnly && vague;
+    if (short) (lowInfo ? lowInfoList : shortKept).push(r.no);
+
+    // crops by keywords in question + answer + entities
+    const detected = detectCrops([questionOut ?? '', textClean, r.entities].join('\n'));
+    const crops = detected.length ? detected : [config.defaults.crop];
+    crops.forEach((c) => cropCounts.set(c, (cropCounts.get(c) ?? 0) + 1));
+    if (detected.length && !(detected.length === 1 && detected[0] === config.defaults.crop) && cropSamples.length < 20) {
+      const hay = [questionOut ?? '', textClean].join(' ');
+      const re = cropRes.find(([s]) => s === detected.find((d) => d !== config.defaults.crop) ?? detected[0])![1];
+      const at = hay.search(re);
+      cropSamples.push({ no: r.no, crops: detected, hit: hay.slice(Math.max(0, at - 25), at + 35).replace(/\s+/g, ' ') });
+    }
+
+    push({
+      source_id: id,
+      source_doc_id: uniqueId(answerUrl?.match(/[?&]lc=([\w.-]+)/)?.[1] ?? `row-${r.no}`, r.no),
+      legacy_no: r.no, doc_type: isAuthorComment ? 'author_comment' : 'answer',
+      question: questionOut, text_original: textOriginal, text_clean: textClean,
+      key_facts: keyFacts, context, low_info: lowInfo,
+      crops, categories: mapCategories(r.category, r.extra_categories), ...classify(r.entities),
+      language: config.defaults.language, fts_config: config.defaults.fts_config,
+      media_ref: vid, url, timestamp_start: tsStart, timestamp_end: null,
+      date: m ? `${m[2]}-${m[1]}-01` : null, date_approx: true, speaker: nz(r.answer_author),
+    }, answerUrl);
+  }
+
+  // ---- transcripts ---------------------------------------------------------
+  const tRead = readCsv(join(dataDir, config.files.transcripts), config.columns.transcripts);
+  checks.push({ ...tRead.check, file: config.files.transcripts });
+  for (const r of tRead.rows) {
+    if (!r.fragment_text) { emptyRecords.push(`transcript №${r.no} (no text)`); continue; }
+    if (SERVICE.test([r.fragment_text, r.key_facts, r.notes, r.video].join(' '))) serviceNotes.push(`transcript №${r.no}`);
+    const linkVid = youtubeId(parseMdLink(r.video)?.url);
+    const noVid = r.video_no ? idByNo.get(r.video_no) ?? null : null;
+    const vid = linkVid ?? noVid;
+    if (!vid || !videoIds.has(vid)) unknownVideo.push(`transcript №${r.no}`);
+    else if (linkVid && noVid && linkVid !== noVid) videoConflicts.push(`transcript №${r.no}: video_no ${r.video_no} vs link`);
+    if (r.video_no && nonPrimaryNos.has(r.video_no)) relinkedFragments++;
+    fragVideoNo.set(r.no, r.video_no);
+    const moment = parseMdLink(r.moment_url);
+    if (!moment) brokenLinks.push(`transcript №${r.no} (moment_url)`);
+    // The moment link is the ground truth; the sheet's clock cells are mm:ss shown as hh:mm:ss.
+    const urlT = moment?.url.match(/[?&]t=(\d+)s?/)?.[1];
+    const parsedStart = parseClock(r.start);
+    const parsedEnd = parseClock(r.end);
+    const start = urlT != null ? Number(urlT) : parsedStart;
+    if (start == null) timeBad.push(`transcript №${r.no}: no usable start`);
+    else if (parsedStart != null && urlT != null && parsedStart !== start) timeMismatch.push(`transcript №${r.no}`);
+    if (parsedEnd == null || (start != null && parsedEnd < start)) timeBad.push(`transcript №${r.no}: end "${r.end}"`);
+    const text = anon(r.fragment_text);
+    if (phoneRe.test(text)) phoneFlagged.push(`transcript №${r.no}`);
+    push({
+      source_id: id,
+      source_doc_id: uniqueId(`${vid ?? 'unknown'}@${start ?? 'na'}`, r.no),
+      legacy_no: r.no, doc_type: 'transcript',
+      question: null, text_original: text, text_clean: clean(text),
+      key_facts: nz(clean(anon(r.key_facts))), context: nz(clean(anon(r.notes))), low_info: false,
+      crops: cropsFromCulture(r.culture, r.no), categories: mapCategories(r.category, r.extra_categories), ...classify(r.entities),
+      language: config.defaults.language, fts_config: config.defaults.fts_config,
+      media_ref: vid, url: moment?.url ?? null,
+      timestamp_start: start, timestamp_end: parsedEnd != null && start != null && parsedEnd >= start ? parsedEnd : null,
+      date: null, date_approx: false, speaker: nz(r.speaker),
+    }, moment?.url ?? null);
+  }
+
+  // ---- near-duplicate fragments of merged videos --------------------------------
+  // A merged video may have been transcribed once per old row number. Per (media, start second) keep ONE
+  // version active: the longer text (tie: the playlist row). The rest are hidden with duplicate_of, so
+  // legacy references (handbook "вN", legacy_no) still resolve and nothing is deleted.
+  const nearDuplicates: Record<string, unknown>[] = [];
+  const groupsByStart = new Map<string, PreparedDoc[]>();
+  for (const d of docs) {
+    if (d.doc_type !== 'transcript' || !d.media_ref || !mergedIds.has(d.media_ref) || d.timestamp_start == null) continue;
+    const k = `${d.media_ref}@${d.timestamp_start}`;
+    groupsByStart.set(k, [...(groupsByStart.get(k) ?? []), d]);
+  }
+  for (const [k, g] of groupsByStart) {
+    if (g.length < 2 || new Set(g.map((d) => fragVideoNo.get(d.legacy_no ?? ''))).size < 2) continue;
+    const primaryNo = mergeLog.find((m) => m.youtube_id === g[0].media_ref)?.kept_no;
+    const ranked = [...g].sort((x, y) =>
+      y.text_clean.length - x.text_clean.length ||
+      Number(fragVideoNo.get(y.legacy_no ?? '') === primaryNo) - Number(fragVideoNo.get(x.legacy_no ?? '') === primaryNo));
+    const keep = ranked[0];
+    for (const d of ranked.slice(1)) {
+      d.is_hidden = true; d.duplicate_of = keep.source_doc_id;
+      nearDuplicates.push({
+        media: k, kept_fragment: keep.legacy_no, kept_chars: keep.text_clean.length,
+        hidden_fragment: d.legacy_no, hidden_chars: d.text_clean.length,
+        kept_from_video_row: fragVideoNo.get(keep.legacy_no ?? ''), hidden_from_video_row: fragVideoNo.get(d.legacy_no ?? ''),
+      });
+    }
+  }
+
+  // ---- personal-data leak check ---------------------------------------------
+  const own = new Set(config.anonymize.ownHandles.map((h) => h.toLowerCase()));
+  const mentionRe = /@[\p{L}\p{N}_.\-]+/gu;
+  let leftoverMentions = 0;
+  const leftoverDocs: string[] = [];
+  for (const d of docs) {
+    const all = [d.question, d.text_original, d.text_clean, d.key_facts, d.context].join(' ');
+    const left = (all.match(mentionRe) ?? []).filter((m) => !own.has(m.replace(/[.\-]+$/u, '').toLowerCase()));
+    if (left.length) { leftoverMentions += left.length; leftoverDocs.push(`${d.doc_type} №${d.legacy_no}`); }
+  }
+  const handleSet = new Set(aRead.dropped.map((d) => (d['Автор вопроса'] ?? '').toLowerCase()).filter(Boolean));
+  let handlesInOutput = 0;
+  const blob = docs.map((d) => [d.question, d.text_original, d.key_facts, d.context].join(' ')).join('\n').toLowerCase();
+  for (const h of handleSet) if (h.length > 3 && blob.includes(h)) handlesInOutput++;
+
+  // ---- handbook section 14: contradictions -> disputes ------------------------
+  const disputes: PreparedDispute[] = [];
+  const hbPath = join(dataDir, config.files.handbook);
+  if (existsSync(hbPath)) {
+    const lines = readFileSync(hbPath, 'utf8').split(/\r?\n/);
+    const start = lines.findIndex((l) => /^###\s+Список противоречий/.test(l));
+    if (start >= 0) {
+      for (const l of lines.slice(start + 1)) {
+        if (/^#{1,3}\s/.test(l)) break;
+        if (!l.startsWith('|') || /^\|\s*(Тема|-+)/.test(l)) continue;
+        const cells = l.split('|').slice(1, -1).map((c) => c.replace(/\\~/g, '~').trim());
+        if (cells.length < 4) continue;
+        const [topic, variants, sources, section] = cells;
+        const nos: string[] = [];
+        const vnos: string[] = [];
+        for (const part of sources.split(';')) {
+          if (/отв/.test(part)) {
+            for (const m of part.matchAll(/№\s*(\d+)(?:\s*[–-]\s*(\d+))?/g)) {
+              const a = Number(m[1]); const b = m[2] ? Number(m[2]) : a;
+              for (let n = a; n <= Math.min(b, a + 50); n++) nos.push(String(n));
+            }
+          }
+          for (const m of part.matchAll(/(?<![\p{L}\d])в(\d+)/gu)) vnos.push(m[1]);
+        }
+        const crop = /персик/i.test(topic) ? 'peach' : /груш/i.test(topic) ? 'pear' : config.defaults.crop;
+        const vn = uniq(vnos);
+        disputes.push({
+          topic, crop, status: 'open', versions: [{ position: variants }],
+          answer_nos: uniq(nos), video_nos: vn,
+          video_ids: uniq(vn.map((n) => idByNo.get(n)).filter((x): x is string => !!x)), section,
+        });
+      }
+    }
+  }
+  const answerNos = new Set(docs.filter((d) => d.doc_type !== 'transcript').map((d) => d.legacy_no));
+  const disputeBadRefs = disputes.flatMap((d) => [
+    ...d.answer_nos.filter((n) => !answerNos.has(n as string | null)).map((n) => `"${d.topic}": answer №${n}`),
+    ...d.video_nos.filter((n) => !idByNo.has(n)).map((n) => `"${d.topic}": video №${n}`),
+  ]);
+
+  // ---- report ---------------------------------------------------------------
+  const countType = (t: string) => docs.filter((d) => d.doc_type === t).length;
+  const cropDist = new Map<string, number>();
+  docs.forEach((d) => d.crops.forEach((c) => cropDist.set(c, (cropDist.get(c) ?? 0) + 1)));
+  Object.assign(report, {
+    source_id: id,
+    counts: {
+      csv_rows: { answers: aRead.rows.length, transcripts: tRead.rows.length, videos: vRead.rows.length },
+      media_items: videos.length, shorts: videos.filter((v) => v.kind === 'short').length,
+      answers: countType('answer'), author_comments: countType('author_comment'), transcripts: countType('transcript'),
+      documents_total: docs.length, active: docs.filter((d) => !d.is_hidden).length,
+      hidden_duplicates: docs.filter((d) => d.is_hidden).length, disputes: disputes.length,
+    },
+    near_duplicate_fragments: nearDuplicates,
+    columns: checks,
+    dropped_records: [],
+    stable_ids: {
+      rule: 'unique key = (source_id, source_doc_id): reply = comment id (lc=...), fragment = youtube_id@start_seconds; content_hash = change detection only',
+      id_collisions: idCollisions,
+      identical_text_pairs_both_kept: sameText,
+    },
+    duplicates: { cross_source: dupCross },
+    empty_records: emptyRecords,
+    broken_links: brokenLinks,
+    videos: {
+      merged_by_youtube_id: mergeLog,
+      replies_relinked_to_merged_media: relinkedReplies,
+      fragments_relinked_to_merged_media: relinkedFragments,
+      unresolved_video_refs: unknownVideo,
+      video_no_vs_link_conflicts: videoConflicts,
+    },
+    timestamps: {
+      rule: 'moment link (t=) is authoritative; sheet clock cells are mm:ss shown as hh:mm:ss',
+      start_differs_from_parsed_clock: timeMismatch.length, invalid: timeBad,
+      reply_timestamps_converted_to_video_moment: timestampOnly,
+    },
+    normalization: {
+      unmapped_categories: topEntries(unmappedCategories, 50),
+      unmapped_cultures: topEntries(unmappedCultures, 50),
+      general_culture: generalCulture,
+      bad_dates: badDates,
+      service_notes_removed_in: serviceNotes,
+    },
+    crops: {
+      all_documents: Object.fromEntries(topEntries(cropDist, 20)),
+      replies_by_detected_crop: Object.fromEntries(topEntries(cropCounts, 20)),
+      reply_samples_20: cropSamples,
+    },
+    personal_data: {
+      question_author_column: 'not imported',
+      mentions_left_after_anonymization: leftoverMentions, docs_with_mentions_left: leftoverDocs,
+      question_author_handles_found_in_output: handlesInOutput,
+      author_phone_redacted_in_text_clean: phoneRedacted,
+      phone_like_flagged_for_manual_review_not_masked: phoneFlagged,
+    },
+    context: {
+      author_comments_doc_type: authorComments,
+      replies_without_thread_context_imported_as_is: noContext.length,
+      empty_question_ids: docs.filter((d) => d.doc_type === 'answer' && !d.question).map((d) => d.legacy_no),
+    },
+    short_replies: { low_info_excluded_from_ai_context: lowInfoList, short_but_kept_with_question: shortKept },
+    disputes: { count: disputes.length, unresolved_refs: disputeBadRefs },
+    synonym_candidates: { unmapped_entity_tokens_total: unmappedEntities.size, top: topEntries(unmappedEntities, 300) },
+  });
+
+  return { source: { id, ...config.source }, videos, docs, disputes, report };
+}
+
+/** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */
+export function loadOtherHashes(dataRoot: string, sourceId: string): Set<string> {
+  const out = new Set<string>();
+  if (!existsSync(dataRoot)) return out;
+  for (const dir of readdirSync(dataRoot)) {
+    if (dir === sourceId) continue;
+    const f = join(dataRoot, dir, 'prepared', 'documents.jsonl');
+    if (!existsSync(f)) continue;
+    for (const line of readFileSync(f, 'utf8').split('\n')) if (line) out.add(JSON.parse(line).content_hash);
+  }
+  return out;
+}
