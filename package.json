@@ -6,6 +6,11 @@
   "type": "module",
   "scripts": {
     "check:forbidden": "node scripts/check-forbidden.mjs --all",
+    "source:prepare": "node scripts/prepare.ts",
+    "source:synonyms": "node scripts/synonym-candidates.ts",
+    "source:import": "node scripts/db-import.ts",
+    "source:embed": "node --env-file=.env scripts/embed.ts",
+    "backup": "node scripts/backup.ts",
     "supabase": "supabase"
   },
   "devDependencies": {

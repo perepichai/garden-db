@@ -1,0 +1,201 @@
+# garden-db
+
+An **unofficial, multi-source knowledge base on fruit growing and gardening**: flexible search plus AI summaries with
+verified links to the original sources. Not affiliated with any of the sources it indexes. The site UI is Ukrainian;
+record content stays in its original language (currently mostly Russian, partly Ukrainian).
+
+Sources and crops are **data, not code**: a new source needs a config file (and, only for a new input format, an adapter),
+never a change to the application.
+
+> **Status (Stage 2 in progress).** Source #1 (public YouTube channel of a nursery, mostly sweet cherry) is imported;
+> hybrid search works in the database; the Edge Functions and the Angular app are not built yet; nothing is published.
+
+## Three rules
+
+1. **Zero cost.** No paid plans, add-ons or cards. Supabase Free, Gemini API from a Google AI Studio project **without
+   billing**, Groq Free (later), GitHub Pages. If anything asks for payment: stop.
+2. **Accuracy.** No invented agronomic facts: answers come only from database content, with links to sources.
+3. **Owner control.** Nothing is published, and no public access is opened, without the owner's explicit OK.
+
+## Architecture
+
+```
+data/<source_id>/  (raw files, GITIGNORED)           sources/<source_id>.config.ts  (mappings, attribution; committed)
+        |                                                         |
+        +------------------ scripts/prepare.ts -------------------+   -> data/<id>/prepared/*.jsonl + quality-report.json
+                                      |
+                              (owner reviews the report)
+                                      |
+                           scripts/db-import.ts  ->  Supabase Postgres (RLS, column-level grants, pgvector, pg_trgm)
+                                      |
+                              scripts/embed.ts   ->  Gemini embeddings (free tier, paced, cached)
+                                      |
+        public.search_documents()  (SECURITY DEFINER, the ONLY public search path)  ->  Edge Functions  ->  Angular site
+```
+
+| Path | What lives there |
+|---|---|
+| `supabase/migrations/` | the schema, in order. Applied with `supabase db push --remote` |
+| `supabase/functions/_shared/ai.config.ts` | model IDs and limits only (no secrets); shared by scripts and Edge Functions |
+| `sources/<id>.config.ts` | one file per source: column mapping, category map, crop patterns, anonymization, attribution |
+| `sources/vocab/` | shared synonym seed + per-source proposals (only `confirmed: true` entries are applied) |
+| `scripts/` | the pipeline (below) |
+| `web/` | Angular app (not started) |
+| `data/` | raw files, prepared output, embeddings cache, backups: **never committed** |
+
+## Setup
+
+Requirements: Git, Node.js LTS (22+), and free accounts for Supabase, Google AI Studio and GitHub. Docker is **not** needed.
+
+```bash
+npm install                       # installs the Supabase CLI (MIT) as a dev dependency
+cp .env.example .env              # then put your Google AI Studio key into .env (GEMINI_API_KEY=...)
+npx supabase login                # opens the browser; run it in a normal terminal, not through a tool
+npx supabase link --project-ref <your-project-ref>      # asks for the database password
+npm run check:forbidden           # scan the repo for data/keys that must never be committed
+```
+
+Notes:
+
+- **Always pass `--remote`** to Supabase CLI commands (`db push`, `db query`...). In CLI v3 the default target is a local
+  Docker stack that we do not use.
+- Keys live only in `.env` (gitignored). The `service_role` key is **not needed locally**: Edge Functions receive it
+  from Supabase automatically. Never paste keys into chats, issues or commits.
+- A pre-commit hook (`.githooks/`, enabled with `git config core.hooksPath .githooks`) blocks `data/`, `.env`,
+  key files, big files and secret patterns from being committed. This repository is **public**.
+
+## The pipeline for one source
+
+Re-running a step for one source never touches other sources, and every step is idempotent.
+
+```bash
+npm run source:prepare  -- matsenko-youtube     # raw files -> data/<id>/prepared/ + quality-report.json (no DB access)
+#  ... read the quality report, fix the config, repeat; the owner approves before the first import ...
+npm run source:import   -- matsenko-youtube     # upsert into Supabase (checkpointed per SQL file)
+npm run source:embed    -- matsenko-youtube     # embed active documents (paced, cached, resumable)
+npm run source:synonyms -- matsenko-youtube     # review CSVs for the synonym dictionary
+```
+
+How the guarantees work:
+
+- **Record identity** is `(source_id, source_doc_id)`: a stable id from the source (YouTube comment id for replies;
+  `<video id>@<start second>` for transcript fragments). Media items are identified by **YouTube video id**, never by
+  spreadsheet row number. `legacy_no` keeps the old row number so references like "отв.№N" still resolve.
+- `content_hash` is for **change detection only** (re-import, re-embed). Records with identical text stay separate
+  records; when building AI context, identical `content_hash` values are deduplicated (keep the first, cite both).
+- `embed` writes every batch to `data/<id>/prepared/embeddings-cache.jsonl`, skips documents whose input hash is
+  unchanged and **stops cleanly when the daily free quota is exhausted**, printing when to re-run it. Re-running resumes.
+- `db-import` writes checkpoints to `data/<id>/prepared/import-checkpoint.json` (a SQL file is skipped when it was already
+  applied). Owner-controlled fields (`is_hidden`, `permission_status`, `notes`) are never overwritten by an import.
+
+## Rebuild from scratch (the recovery plan)
+
+The Free plan has **no backups**. Everything derivable is rebuilt from: raw files in `data/` + migrations + source
+configs + the embeddings cache. **Keep your own offline copy of `data/`: it is the only copy of the raw data** (it is
+not in git by design).
+
+1. Create a new Supabase project (Free plan; do not add a payment method), then `npx supabase login` and
+   `npx supabase link --project-ref <new-ref>`.
+2. `npx supabase db push --remote --yes` applies all migrations.
+3. Restore `data/<source_id>/` (raw files + `prepared/embeddings-cache.jsonl` if you have it).
+4. `npm run source:prepare -- <id>`, then `npm run source:import -- <id>`, then `npm run source:embed -- <id>`
+   (with the cache present this makes **no API calls**; without it, the free daily quota may need two days).
+5. Re-apply owner decisions that are not derivable from raw files (hidden records, `permission_status`, notes, settings,
+   edited summaries) from the latest backup (below). A restore script is not written yet; the backup files are plain JSONL.
+
+## Backups (zero cost)
+
+`supabase db dump` needs a local `pg_dump`, which is not installed here, so this repo ships its own logical backup:
+
+```bash
+npm run backup                    # data/backups/<timestamp>/*.jsonl + manifest.json (row counts + SHA-256)
+npm run backup -- --keep 12       # keep the last 12 backups (default 8)
+```
+
+- Read-only queries through the linked CLI, no password. Vectors and the generated search column are skipped (rebuilt).
+- Run it **after every owner decision that changes the database** and at least weekly. On Windows you can schedule
+  `npm run backup` with Task Scheduler. Copy `data/backups/` (and `data/`) somewhere outside this machine.
+- When a migration adds a table, add it to `TABLES` in `scripts/backup.ts`.
+
+## Adding a new source
+
+1. Put the raw files into `data/<source_id>/` (gitignored).
+2. Create `sources/<source_id>.config.ts` (copy `matsenko-youtube.config.ts`): source row (name, type, url, languages,
+   crops, `attribution_text`, `permission_status: 'unknown'`), column mapping, category map, crop patterns,
+   anonymization settings, and `adapter`.
+3. If the input format is new, add `scripts/import/<adapter>.ts` exporting
+   `prepare(config, dataDir, otherSourceHashes, extraSynonyms)` that returns `{ source, videos, docs, disputes, report, namesReview }`
+   in the common document schema (see `youtube-csv.ts`). No change to the app or the database schema is needed.
+4. `npm run source:prepare -- <id>` and read `quality-report.json`: unknown/missing columns, duplicates (also across
+   sources), broken links, timestamps, unmapped categories/crops, personal data, records without context.
+5. Owner approves, then import and embed. The source appears in search facets, citations and the "About" page
+   automatically, because those read the `sources` table.
+6. Request permission from the rights holder before publishing; set `permission_status` accordingly.
+
+## Resuming a paused Supabase project
+
+Free projects are paused after about a week of low activity (a keep-alive GitHub Action is planned, see below). If the
+site shows "the database is temporarily unavailable":
+
+1. Open the Supabase dashboard, select the project, click **Restore project**, and wait a few minutes.
+2. **Do not click** Upgrade, compute add-ons, PITR or anything asking for a card.
+3. Don't leave a project paused for months: Supabase limits how long a paused Free project can be restored
+   (check the current window in the Supabase docs). Take a backup beforehand.
+
+*Planned (not built yet):* `.github/workflows/keepalive.yml`, a daily cron plus manual `workflow_dispatch` that runs one
+light query.
+
+## Security and privacy model
+
+- **RLS on every table.** `anon` has **column-level** `SELECT` only: no `text_clean`, `text_original`, `question`,
+  `key_facts`, `context`, vectors, `sources.notes`, `sources.permission_status`, `videos.meta`. Hidden documents,
+  sources and videos are invisible. No writes.
+- **Search is a `SECURITY DEFINER` function** (`public.search_documents`): it returns metadata plus a short snippet of
+  **answers / fragments only (never commenters' questions)**, with hidden material filtered. The Supabase advisor
+  warns about public definer functions (0028/0029): **accepted by design**, because it is the only way to offer search
+  without exposing full texts.
+- **Highlighting** uses the private-use characters U+E000/U+E001 in the snippet. The client must HTML-escape the text and
+  then turn the sentinels into `<mark>`.
+- **Anonymization** of third-party comments: the `question_author` column is never imported; `@mentions` are removed;
+  the asker's name (derived in memory from the dropped handle) is removed from replies; Latin/nickname openings such as
+  "Name Surname!" are removed by a general rule with a local audit list (`names-review.csv`). Residual risk: names in the
+  middle of text for askers whose handle does not reveal them, single-word nicknames, and names inside other
+  commenters' thread context.
+- **Takedown requests.** Set `is_hidden = true` immediately on the record (or on a whole source), review, reply within
+  7 days, keep a request log without unnecessary personal data. `is_hidden` is never overwritten by an import.
+- **Publicly shown:** summaries, short snippets and links to the original (YouTube at the timestamp). Substantial parts
+  of third-party material are not reproduced; commenters' questions are never shown verbatim.
+
+## Free-tier facts (verify before relying on them)
+
+- Embeddings: the daily free quota was observed to run out after roughly 1,200 embedding requests (the API answered
+  HTTP 429 with a retry delay of about 13 hours). The official numbers must be confirmed from Google's documentation
+  and then written into `ai.config.ts`. **Test calls count against the same quota.**
+- Supabase Free: 500 MB database, projects pause after about a week of low activity.
+
+## Decisions log
+
+- **Embedding model: `gemini-embedding-001`, 768 dimensions** (HNSW needs 2000 or fewer). Benchmark on the real corpus
+  (find a document from its own summary line, 150 documents, 100 queries): Recall@1 0.92 vs 0.87, MRR 0.939 vs 0.901
+  against `gemini-embedding-2`, which ignores task types. Small sample, so the gap is indicative. Document and query
+  task types are used; vectors are normalized by the script.
+- **Variety-name ranking boost** exists (`settings.search.weights.entity`) but is **OFF (0)**: on the Stage 6 list every
+  non-zero weight demoted a good answer, because variety tags in the data are incomplete. Typos are handled by
+  edit-distance expansion of synonyms instead.
+- **ВСЛ-2.2 is a separate rootstock** from ВСЛ-2 (the channel's own reply says so); never a spelling variant.
+- **Synonyms** mean the same thing under different spellings. Broader/narrower terms (class → member) are not synonyms; a
+  `broader_term` relation may come later.
+- `handbook.md` of source #1 was written by the owner with an AI assistant from the same data: it only seeds the
+  `disputes` table and is never AI evidence.
+
+## Script reference
+
+| Command | Purpose |
+|---|---|
+| `npm run source:prepare -- <id>` | adapter + quality report (no DB access) |
+| `npm run source:import -- <id> [--dry-run]` | idempotent import into Supabase |
+| `npm run source:embed -- <id> [--dry-run] [--embed-only] [--apply-only] [--allow-partial]` | embeddings |
+| `npm run source:synonyms -- <id>` | writes `synonym-candidates.csv` and `synonym-review.csv` |
+| `npm run backup [-- --keep N]` | logical backup to `data/backups/` |
+| `npm run check:forbidden` | secrets/data scan (also runs as the pre-commit hook) |
+| `npx supabase db push --remote [--dry-run]` | apply migrations (always `--dry-run` first) |
