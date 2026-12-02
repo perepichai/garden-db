@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks forbidden files and secrets (see scripts/check-forbidden.mjs)
+exec node "$(git rev-parse --show-toplevel)/scripts/check-forbidden.mjs"
