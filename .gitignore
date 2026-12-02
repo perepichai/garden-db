@@ -1,0 +1,40 @@
+# --- Garden-db: never commit raw data, secrets or caches ---
+# Raw source data (full texts, CSV exports, handbook)
+data/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+supabase/.temp/
+supabase/.branches/
+
+# Embeddings cache and pipeline checkpoints
+.cache/
+cache/
+embeddings-cache/
+*.embeddings.json
+checkpoints/
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+coverage/
+*.log
+npm-debug.log*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Installed agent skills (restorable via skills-lock.json)
+.agents/
+.claude/skills/
+.claude/settings.local.json
