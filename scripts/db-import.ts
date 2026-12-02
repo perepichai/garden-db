@@ -64,18 +64,19 @@ on conflict (source_id, source_media_id) do update set title = excluded.title, u
 
 const docRow = (d: any) =>
   `(${sid}, ${str(d.source_doc_id)}, ${str(d.legacy_no)}, ${str(d.doc_type)}, ${str(d.question)}, ${str(d.text_original)}, ${str(d.text_clean)},
- ${str(d.key_facts)}, ${str(d.context)}, ${bool(d.low_info)}, ${arr(d.crops)}, ${arr(d.categories)}, ${arr(d.varieties)}, ${arr(d.rootstocks)}, ${arr(d.terms)},
+ ${str(d.key_facts)}, ${str(d.context)}, ${bool(d.low_info)}, ${arr(d.crops)}, ${arr(d.categories)}, ${arr(d.varieties)}, ${arr(d.rootstocks)}, ${arr(d.varieties_derived)}, ${arr(d.rootstocks_derived)}, ${arr(d.terms)},
  ${str(d.language)}, ${str(d.fts_config)}, ${d.media_ref ? `(select id from public.videos where source_id = ${sid} and source_media_id = ${str(d.media_ref)})` : 'null'},
  ${str(d.url)}, ${num(d.timestamp_start)}, ${num(d.timestamp_end)}, ${d.date ? str(d.date) + '::date' : 'null'}, ${bool(d.date_approx)},
  ${str(d.speaker)}, ${str(d.content_hash)}, ${bool(d.is_hidden)})`;
 const DOC_COLS = `source_id, source_doc_id, legacy_no, doc_type, question, text_original, text_clean, key_facts, context, low_info,
- crops, categories, varieties, rootstocks, terms, language, fts_config, media_id, url, timestamp_start, timestamp_end, date,
+ crops, categories, varieties, rootstocks, varieties_derived, rootstocks_derived, terms, language, fts_config, media_id, url, timestamp_start, timestamp_end, date,
  date_approx, speaker, content_hash, is_hidden`;
 // embedding_* columns and owner-controlled is_hidden are preserved: hidden stays hidden once set.
 const DOC_UPSERT = `on conflict (source_id, source_doc_id) do update set legacy_no = excluded.legacy_no, doc_type = excluded.doc_type,
  question = excluded.question, text_original = excluded.text_original, text_clean = excluded.text_clean, key_facts = excluded.key_facts,
  context = excluded.context, low_info = excluded.low_info, crops = excluded.crops, categories = excluded.categories,
- varieties = excluded.varieties, rootstocks = excluded.rootstocks, terms = excluded.terms, language = excluded.language,
+ varieties = excluded.varieties, rootstocks = excluded.rootstocks, varieties_derived = excluded.varieties_derived,
+ rootstocks_derived = excluded.rootstocks_derived, terms = excluded.terms, language = excluded.language,
  fts_config = excluded.fts_config, media_id = excluded.media_id, url = excluded.url, timestamp_start = excluded.timestamp_start,
  timestamp_end = excluded.timestamp_end, date = excluded.date, date_approx = excluded.date_approx, speaker = excluded.speaker,
  content_hash = excluded.content_hash, is_hidden = public.documents.is_hidden or excluded.is_hidden;`;

@@ -160,8 +160,22 @@ export default {
     ownHandles: ['@aleksandr_matsenko', '@sagentcicom'], // channel authors: public, kept
     mentionReplacement: '[користувач]',
     // Openings that look like "Name Surname" but are NOT a person (restore after auditing names-review.csv):
-    keepOpenings: [] as string[],
+    // Owner audit of names-review.csv: these two are NOT persons (a slogan, a garden's name).
+    keepOpenings: ['Героям Слава', 'Александровский Сад'] as string[],
+    // Record-specific redactions (patterns only: real names must never be written into this committed file).
+    // Applied to question / text_original / text_clean / key_facts / context of the matching record.
+    redactions: [
+      { type: 'answer', no: '153', why: 'sign-off with a name', pattern: "(с уважением[,\\s]+(?:[\\p{Ll}ё]+\\s+){0,3})\\p{Lu}[\\p{L}'’-]+", replacement: '$1[користувач]' },
+      { type: 'answer', no: '121', why: '«уважаемый <имя>»', pattern: "(уважаем(?:ый|ая))\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
+      { type: 'transcript', no: '222', why: '«коллега <имя>» in the editor notes', pattern: "(коллега)\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
+      { type: 'answer', no: '598', why: 'owner: name-like phrase in the summary line', pattern: 'Королева\\s+\\p{Lu}\\p{Ll}+', replacement: '[назва]' },
+    ] as { type: string; no: string; why: string; pattern: string; replacement: string }[],
   },
+
+  // Tags derived from the TEXT (exact whole-token match through applied synonym groups; no fuzzy), stored apart
+  // from the sheet's own tags so they can be recomputed or dropped. Variants shorter than minLetters are ignored;
+  // `exclude` lists canonical names that are ordinary words or given names.
+  derivedTags: { minLetters: 4, exclude: ['Alex', 'Rocket', 'Крупноплодная'] as string[] }, // ordinary words / given names
 
   // Video numbers from this one on are Shorts (also detected from `origin`).
   shortsFromNo: 110,

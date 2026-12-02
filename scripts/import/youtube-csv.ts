@@ -21,6 +21,8 @@ export interface PreparedDoc {
   timestamp_start: number | null; timestamp_end: number | null;
   date: string | null; date_approx: boolean; speaker: string | null; content_hash: string;
   is_hidden: boolean; duplicate_of: string | null; // duplicate_of = source_doc_id of the kept version
+  // tags derived from the text through confirmed synonym groups (kept apart from the sheet's own tags)
+  varieties_derived: string[]; rootstocks_derived: string[];
 }
 export interface PreparedVideo {
   source_id: string; source_media_id: string; title: string; url: string; kind: string;
@@ -175,14 +177,14 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     return idv;
   };
   const sameText: { a: string; b: string }[] = [];
-  const push = (d: Omit<PreparedDoc, 'content_hash' | 'is_hidden' | 'duplicate_of'>, url: string | null) => {
+  const push = (d: Omit<PreparedDoc, 'content_hash' | 'is_hidden' | 'duplicate_of' | 'varieties_derived' | 'rootstocks_derived'>, url: string | null) => {
     const content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
     const label = `${d.doc_type} №${d.legacy_no}`;
     const prev = seen.get(content_hash);
     if (prev) sameText.push({ a: prev.no, b: label }); // identical text, different record: BOTH are kept
     else seen.set(content_hash, { no: label, url });
     if (otherSourceHashes.has(content_hash)) dupCross.push(label);
-    docs.push({ ...d, content_hash, is_hidden: false, duplicate_of: null });
+    docs.push({ ...d, content_hash, is_hidden: false, duplicate_of: null, varieties_derived: [], rootstocks_derived: [] });
   };
   const phoneRe = /(\+?\d[\d\s\-()]{8,}\d)/;
   const SERVICE = new RegExp(config.cleaning.removePatterns.join('|'), 'iu');
@@ -374,6 +376,50 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     }
   }
 
+  // ---- record-specific redactions (patterns from the config; applied to every text field of that record) ------
+  const redactionLog: { no: string; why: string; hits: number }[] = [];
+  for (const rule of config.anonymize.redactions) {
+    const re = new RegExp(rule.pattern, 'giu');
+    let hits = 0;
+    for (const d of docs) {
+      if (d.legacy_no !== rule.no || (rule.type === 'transcript') !== (d.doc_type === 'transcript')) continue;
+      for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
+        const v = d[f];
+        if (!v) continue;
+        const next = v.replace(re, () => { hits++; return ''; }); // count first, then substitute below
+        if (next !== v) d[f] = v.replace(new RegExp(rule.pattern, 'giu'), rule.replacement);
+      }
+      d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
+    }
+    redactionLog.push({ no: `${rule.type} #${rule.no}`, why: rule.why, hits });
+  }
+
+  // ---- tags derived from the text (exact whole-token match, applied synonym groups only) ------------------------
+  const normText = (s: string) => ' ' + s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+  const exclude = new Set<string>(config.derivedTags.exclude);
+  const matchers: { phrase: string; canonical: string; kind: 'variety' | 'rootstock' }[] = [];
+  const seenPhrase = new Set<string>();
+  for (const s of [...synonymsSeed, ...extraSynonyms]) {
+    if ((s.entity_type !== 'variety' && s.entity_type !== 'rootstock') || exclude.has(s.canonical)) continue;
+    for (const v of [s.canonical, ...s.variants]) {
+      const phrase = normText(v);
+      const letters = phrase.replace(/[^\p{L}]/gu, '').length;
+      if (letters < config.derivedTags.minLetters || seenPhrase.has(phrase + s.canonical)) continue;
+      seenPhrase.add(phrase + s.canonical);
+      matchers.push({ phrase, canonical: s.canonical, kind: s.entity_type });
+    }
+  }
+  const derivedCounts = new Map<string, number>();
+  for (const d of docs) {
+    // the document's own words: question + answer/fragment + summary (NOT the thread context of other commenters)
+    const hay = normText([d.question, d.text_clean, d.key_facts].filter(Boolean).join(' '));
+    const v = new Set<string>(); const r = new Set<string>();
+    for (const m of matchers) if (hay.includes(m.phrase)) (m.kind === 'variety' ? v : r).add(m.canonical);
+    d.varieties_derived = [...v].filter((x) => !d.varieties.includes(x)).sort();
+    d.rootstocks_derived = [...r].filter((x) => !d.rootstocks.includes(x)).sort();
+    [...d.varieties_derived, ...d.rootstocks_derived].forEach((c) => derivedCounts.set(c, (derivedCounts.get(c) ?? 0) + 1));
+  }
+
   // ---- personal-data leak check ---------------------------------------------
   const own = new Set(config.anonymize.ownHandles.map((h) => h.toLowerCase()));
   const mentionRe = /@[\p{L}\p{N}_.\-]+/gu;
@@ -486,6 +532,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
         replies_touched: nameScrub.repliesTouched,
         name_like_openings_removed_by_general_rule: nameScrub.nameLikeOpenings, // audit list: names-review.csv (local only)
       },
+      record_specific_redactions: redactionLog, // every rule must have hits > 0
       question_author_handles_found_in_output: handlesInOutput,
       author_phone_redacted_in_text_clean: phoneRedacted,
       phone_like_flagged_for_manual_review_not_masked: phoneFlagged,
@@ -494,6 +541,15 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
       author_comments_doc_type: authorComments,
       replies_without_thread_context_imported_as_is: noContext.length,
       empty_question_ids: docs.filter((d) => d.doc_type === 'answer' && !d.question).map((d) => d.legacy_no),
+    },
+    derived_tags: {
+      rule: 'exact whole-token match through applied synonym groups (min letters in config, no fuzzy); stored apart from the sheet tags',
+      docs_with_derived_variety: docs.filter((d) => d.varieties_derived.length).length,
+      docs_with_sheet_variety: docs.filter((d) => d.varieties.length).length,
+      docs_with_any_variety_after: docs.filter((d) => d.varieties.length || d.varieties_derived.length).length,
+      docs_with_derived_rootstock: docs.filter((d) => d.rootstocks_derived.length).length,
+      docs_with_any_rootstock_after: docs.filter((d) => d.rootstocks.length || d.rootstocks_derived.length).length,
+      top_derived: Object.fromEntries(topEntries(derivedCounts, 25)),
     },
     short_replies: { low_info_excluded_from_ai_context: lowInfoList, short_but_kept_with_question: shortKept },
     disputes: { count: disputes.length, unresolved_refs: disputeBadRefs },

@@ -113,8 +113,11 @@ npm run backup -- --keep 12       # keep the last 12 backups (default 8)
 ```
 
 - Read-only queries through the linked CLI, no password. Vectors and the generated search column are skipped (rebuilt).
-- Run it **after every owner decision that changes the database** and at least weekly. On Windows you can schedule
-  `npm run backup` with Task Scheduler. Copy `data/backups/` (and `data/`) somewhere outside this machine.
+- Run it **after every owner decision that changes the database**. A weekly Windows Task Scheduler job named
+  `garden-db backup` runs `npm run backup` (Sundays, 20:00; output appended to `data/backups/backup.log`).
+- **Off-machine copy (owner-managed):** copy `data/` and `data/backups/` ONLY to a private location (a private cloud
+  folder or an external drive, ideally encrypted). **Never GitHub, never a shared or public link**: these files contain
+  commenters' handles and full texts. Where the copy lives (type only, no credentials): _to be filled in by the owner_.
 - When a migration adds a table, add it to `TABLES` in `scripts/backup.ts`.
 
 ## Adding a new source
@@ -150,8 +153,10 @@ light query.
 - **RLS on every table.** `anon` has **column-level** `SELECT` only: no `text_clean`, `text_original`, `question`,
   `key_facts`, `context`, vectors, `sources.notes`, `sources.permission_status`, `videos.meta`. Hidden documents,
   sources and videos are invisible. No writes.
-- **Search is a `SECURITY DEFINER` function** (`public.search_documents`): it returns metadata plus a short snippet of
-  **answers / fragments only (never commenters' questions)**, with hidden material filtered. The Supabase advisor
+- **Search is a `SECURITY DEFINER` function** (`public.search_documents`): it returns metadata plus a short snippet,
+  never commenters' questions, with hidden material filtered. **For replies the snippet is the summary line**
+  (`key_facts`, `snippet_kind = summary`, to be labelled «коротко» in the UI): it almost never names anyone and is not
+  the author's verbatim text. For transcript fragments (speakers are the channel's author/staff) it is an excerpt. The Supabase advisor
   warns about public definer functions (0028/0029): **accepted by design**, because it is the only way to offer search
   without exposing full texts.
 - **Highlighting** uses the private-use characters U+E000/U+E001 in the snippet. The client must HTML-escape the text and
@@ -160,7 +165,11 @@ light query.
   the asker's name (derived in memory from the dropped handle) is removed from replies; Latin/nickname openings such as
   "Name Surname!" are removed by a general rule with a local audit list (`names-review.csv`). Residual risk: names in the
   middle of text for askers whose handle does not reveal them, single-word nicknames, and names inside other
-  commenters' thread context.
+  commenters' thread context. Because public snippets of replies are summaries and full texts are not exposed, the
+  exposure is small, but it is not zero: it must be stated on the «Про проєкт» page together with the takedown process.
+- **Tags have provenance.** `varieties` / `rootstocks` come from the source sheet; `varieties_derived` /
+  `rootstocks_derived` are derived from the text (exact whole-token match through applied synonym groups) and can be
+  recomputed or dropped. Search filters and facets use both.
 - **Takedown requests.** Set `is_hidden = true` immediately on the record (or on a whole source), review, reply within
   7 days, keep a request log without unnecessary personal data. `is_hidden` is never overwritten by an import.
 - **Publicly shown:** summaries, short snippets and links to the original (YouTube at the timestamp). Substantial parts
@@ -179,9 +188,10 @@ light query.
   (find a document from its own summary line, 150 documents, 100 queries): Recall@1 0.92 vs 0.87, MRR 0.939 vs 0.901
   against `gemini-embedding-2`, which ignores task types. Small sample, so the gap is indicative. Document and query
   task types are used; vectors are normalized by the script.
-- **Variety-name ranking boost** exists (`settings.search.weights.entity`) but is **OFF (0)**: on the Stage 6 list every
-  non-zero weight demoted a good answer, because variety tags in the data are incomplete. Typos are handled by
-  edit-distance expansion of synonyms instead.
+- **Variety-name ranking boost** exists (`settings.search.weights.entity`) but is **OFF (0)**. With the sheet tags only,
+  every non-zero weight demoted a good answer. After adding text-derived tags: weight 0.1 changes nothing on the
+  Stage 6 list, and 0.3 and above still lose a baseline top-3 document («розтріскування Lapins»). Keep it off unless a
+  future test shows zero regressions *and* a gain. Typos are handled by edit-distance expansion of synonyms instead.
 - **ВСЛ-2.2 is a separate rootstock** from ВСЛ-2 (the channel's own reply says so); never a spelling variant.
 - **Synonyms** mean the same thing under different spellings. Broader/narrower terms (class → member) are not synonyms; a
   `broader_term` relation may come later.
