@@ -137,7 +137,7 @@ npm run backup -- --keep 12       # keep the last 12 backups (default 8)
 
 ## Resuming a paused Supabase project
 
-Free projects are paused after about a week of low activity (a keep-alive GitHub Action is planned, see below). If the
+Free projects are paused after about a week of low activity (a keep-alive GitHub Action prevents this, see below). If the
 site shows "the database is temporarily unavailable":
 
 1. Open the Supabase dashboard, select the project, click **Restore project**, and wait a few minutes.
@@ -145,8 +145,10 @@ site shows "the database is temporarily unavailable":
 3. Don't leave a project paused for months: Supabase limits how long a paused Free project can be restored
    (check the current window in the Supabase docs). Take a backup beforehand.
 
-*Planned (not built yet):* `.github/workflows/keepalive.yml`, a daily cron plus manual `workflow_dispatch` that runs one
-light query.
+**Keep-alive (built):** `.github/workflows/keepalive.yml` runs daily (06:17 UTC) and on demand (Actions → keepalive →
+Run workflow). It makes two read-only calls with the **public anon/publishable key only** (repository secrets
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`; never `service_role`): a table read and the search function. First manual run:
+success. GitHub disables scheduled workflows after 60 days without repository activity: re-enable it in the Actions tab.
 
 ## Security and privacy model
 
