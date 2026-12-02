@@ -1,0 +1,44 @@
+name: keepalive
+
+# Supabase Free projects are paused after about a week of low activity. This job makes one light, READ-ONLY
+# request a day (plus manual runs via "Run workflow") so the project stays active.
+# It uses ONLY the public anon/publishable key (a repository secret); the service_role key is never used here.
+# Note: GitHub disables scheduled workflows in a repository with no activity for 60 days. If that happens,
+# open the Actions tab and re-enable the workflow (or push any commit).
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # daily, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Light read-only queries (anon key, no data is written)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "Repository secrets SUPABASE_URL / SUPABASE_ANON_KEY are missing"; exit 1
+          fi
+
+          # 1) a table read (crops: 8 rows of public vocabulary)
+          code=$(curl -sS -o /tmp/crops.json -w '%{http_code}' --max-time 30 \
+            -H "apikey: ${SUPABASE_ANON_KEY}" "${SUPABASE_URL}/rest/v1/crops?select=slug&limit=1")
+          echo "crops read: HTTP ${code}"
+          if [ "$code" != "200" ] && [ "$code" != "206" ]; then echo "unexpected status"; head -c 200 /tmp/crops.json; exit 1; fi
+
+          # 2) the public search function (proves the database and the search path are alive)
+          code=$(curl -sS -o /tmp/search.json -w '%{http_code}' --max-time 30 -X POST \
+            -H "apikey: ${SUPABASE_ANON_KEY}" -H "content-type: application/json" \
+            -d '{"query_text":"UFO","result_limit":1}' "${SUPABASE_URL}/rest/v1/rpc/search_documents")
+          echo "search_documents: HTTP ${code}"
+          if [ "$code" != "200" ]; then echo "unexpected status"; head -c 200 /tmp/search.json; exit 1; fi
+          echo "rows returned: $(grep -o '"id"' /tmp/search.json | wc -l)"
