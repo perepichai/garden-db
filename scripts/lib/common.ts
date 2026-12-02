@@ -126,6 +126,42 @@ export function cleanText(text: string, removePatterns: readonly string[]): stri
     .trim();
 }
 
+const normName = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}]/gu, '');
+
+/**
+ * Name-like parts of a YouTube handle ("@ИванПетренко-x7k" -> ["иван", "петренко"], a made-up example). Used ONLY in memory to find
+ * where the channel author addressed the asker by name; the handle itself is never stored.
+ */
+export function handleNameTokens(handle: string): string[] {
+  const segments = handle.replace(/^@/, '').split(/[-_.]/).filter((s) => s && !/\d/.test(s) && s.length >= 4);
+  const parts = segments.flatMap((s) => s.match(/\p{Lu}\p{Ll}+|\p{Ll}{4,}|\p{Lu}{4,}/gu) ?? []);
+  return uniq(parts.map(normName).filter((t) => t.length >= 4));
+}
+
+export interface NameScrub { text: string; opening: boolean; mid: number }
+
+/**
+ * Removes the asker's NAME from reply text (the author often opens with «Имя Фамилия!»):
+ *  - an opening phrase of 1-3 words made only of the asker's name parts is dropped with its punctuation;
+ *  - other capitalized words that start with one of those name parts become `replacement`.
+ * Words listed in `protect` (variety/rootstock/term names) are never touched.
+ */
+export function scrubAskerName(text: string, tokens: string[], protect: ReadonlySet<string>, replacement: string): NameScrub {
+  if (!tokens.length) return { text, opening: false, mid: 0 };
+  const stems = tokens.map((t) => t.slice(0, Math.max(4, t.length - 1)));
+  const isName = (w: string) => {
+    const n = normName(w);
+    return n.length >= 3 && !protect.has(n) && stems.some((s) => n.startsWith(s) || (n.length >= 4 && s.startsWith(n)));
+  };
+  let out = text;
+  let opening = false;
+  const m = out.match(/^\s*([\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2})\s*[!?.,:;—–-]+\s*/u);
+  if (m && m[1].split(/\s+/).every(isName)) { out = out.slice(m[0].length); opening = true; }
+  let mid = 0;
+  out = out.replace(/\p{L}[\p{L}'’-]*/gu, (w) => (/^\p{Lu}/u.test(w) && isName(w) ? (mid++, replacement) : w));
+  return { text: out, opening, mid };
+}
+
 /** Clock text -> seconds. Sheets read "mm:ss" as "hh:mm:ss" (e.g. "01:23:00" is really 1:23). */
 export function parseClock(s: string): number | null {
   const p = s.split(':').map((x) => Number(x));

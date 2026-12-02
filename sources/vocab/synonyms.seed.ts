@@ -31,7 +31,10 @@ export const synonymsSeed: SynonymSeed[] = [
   { entity_type: 'variety', crop: 'sweet_cherry', canonical: 'Octavia', variants: ['octavia', 'октавия'] },
   { entity_type: 'variety', crop: 'sweet_cherry', canonical: 'Red Pacific', variants: ['red pacific', 'ред пасифик'] },
   // rootstocks
-  { entity_type: 'rootstock', canonical: 'ВСЛ-2', variants: ['всл-2', 'всл2', 'всл 2', 'всл 2.2', 'vsl-2', 'vsl2', 'vsl 2'] },
+  // NOTE: "ВСЛ 2.2" was listed as a ВСЛ-2 spelling in the original brief, but the handbook says ВСЛ-2.2 is a
+  // separate selected rootstock, so it lives in its own group (below). Merging would mix two rootstocks.
+  { entity_type: 'rootstock', canonical: 'ВСЛ-2', variants: ['всл-2', 'всл2', 'всл 2', 'vsl-2', 'vsl2', 'vsl 2'] },
+  { entity_type: 'rootstock', canonical: 'ВСЛ-2.2', variants: ['всл-2.2', 'всл 2.2', 'всл2.2', 'vsl-2.2', 'vsl 2.2'] },
   { entity_type: 'rootstock', canonical: 'Colt', variants: ['colt', 'колт', 'кольт'] },
   // Owner decision: ВСВ-1 is a separate PLUM rootstock (handbook; video "слива UFO на ВСВ-1"), not a typo of ВСЛ-1/2.
   { entity_type: 'rootstock', crop: 'plum', canonical: 'ВСВ-1', variants: ['всв-1', 'всв 1', 'всв 1 1'] },

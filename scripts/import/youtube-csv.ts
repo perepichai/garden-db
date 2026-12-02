@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  anonymize, cleanText, parseClock, parseMdLink, readCsv, sha256, splitList, uniq, youtubeId,
+  anonymize, cleanText, handleNameTokens, parseClock, parseMdLink, readCsv, scrubAskerName, sha256, splitList, uniq, youtubeId,
   type ColumnCheck, type Row,
 } from '../lib/common.ts';
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
@@ -194,8 +194,26 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   checks.push({ ...aRead.check, file: config.files.answers });
   const cropSamples: { no: string; crops: string[]; hit: string }[] = [];
   const cropCounts = new Map<string, number>();
-  for (const r of aRead.rows) {
+  // words that are variety/rootstock/term names must never be scrubbed as "names"
+  const protectWords = new Set<string>();
+  for (const s of [...synonymsSeed, ...extraSynonyms]) {
+    for (const v of [s.canonical, ...s.variants]) for (const w of v.toLowerCase().split(/[^\p{L}]+/u)) if (w.length >= 3) protectWords.add(w.replace(/ё/g, 'е'));
+  }
+  const nameScrub = { openings: 0, midReplacements: 0, repliesTouched: 0, nameLikeOpenings: 0 };
+  const namesReview: { no: string; phrase: string }[] = []; // LOCAL file only (contains real text)
+  const GREETINGS = /^(коллега|здравствуйте|добрый|доброго|уважаемый|уважаемая|дякую|спасибо|привет|вітаю|добрий|приветствую|да|нет)/i;
+  for (const [ri, r] of aRead.rows.entries()) {
     if (!r.answer) { emptyRecords.push(`answer №${r.no} (no answer text)`); continue; }
+    // the asker's name parts come from the dropped question_author handle, in memory only
+    const askerTokens = handleNameTokens(aRead.dropped[ri]['Автор вопроса'] ?? '');
+    let touched = false;
+    const anonR = (s: string, countOpening = false) => {
+      const res = scrubAskerName(anon(s), askerTokens, protectWords, config.anonymize.mentionReplacement);
+      if (countOpening && res.opening) nameScrub.openings++;
+      nameScrub.midReplacements += res.mid;
+      if (res.opening || res.mid) touched = true;
+      return res.text;
+    };
     if (SERVICE.test([r.question, r.answer, r.key_facts, r.thread_context].join(' '))) serviceNotes.push(`answer №${r.no}`);
     const m = r.date.match(/^≈(\d{2})\.(\d{4})$/);
     if (!m) badDates.push(`answer №${r.no}: "${r.date}"`);
@@ -209,13 +227,31 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     // question: empty -> null; "— (own comment ...)" -> author_comment
     const isAuthorComment = authorCommentRe.test(r.question);
     if (isAuthorComment) authorComments.push(r.no);
-    const question = isAuthorComment ? null : nz(clean(anon(r.question)));
+    const question = isAuthorComment ? null : nz(clean(anonR(r.question)));
     if (!r.thread_context && !isAuthorComment && question) noContext.push(r.no);
 
-    let textOriginal = anon(r.answer);
+    let textOriginal = anonR(r.answer, true);
     let textClean = clean(textOriginal);
-    let keyFacts = nz(clean(anon(r.key_facts)));
-    let context = nz([r.thread_context, r.clarifications].filter(Boolean).map((x) => clean(anon(x))).join('\n\n'));
+    let keyFacts = nz(clean(anonR(r.key_facts)));
+    let context = nz([r.thread_context, r.clarifications].filter(Boolean).map((x) => clean(anonR(x))).join('\n\n'));
+    if (touched) nameScrub.repliesTouched++;
+    // General rule for names the handle does not reveal (Latin display names, nicknames): a 2-3 word opening
+    // where every word is Capitalized or lower-case Latin, none is a greeting or a protected variety/term name,
+    // followed by ! . , : ; is treated as "Name Surname" and removed. Every removal is listed in names-review.csv
+    // (LOCAL) so false positives can be restored through config.anonymize.keepOpenings.
+    const nl = textOriginal.match(/^\s*(\p{L}[\p{L}'’-]{2,}(?:\s+\p{L}[\p{L}'’-]{2,}){1,2})\s*[!?.,:;]+\s*/u);
+    if (nl) {
+      const words = nl[1].split(/\s+/);
+      const nameLike = words.every((w) => /^\p{Lu}/u.test(w) || /^[a-z'’-]+$/.test(w)) &&
+        !words.some((w) => GREETINGS.test(w) || protectWords.has(w.toLowerCase().replace(/ё/g, 'е'))) &&
+        !(config.anonymize.keepOpenings as readonly string[]).includes(nl[1]);
+      if (nameLike) {
+        namesReview.push({ no: r.no, phrase: nl[1] });
+        textOriginal = textOriginal.slice(nl[0].length);
+        textClean = clean(textOriginal);
+        nameScrub.nameLikeOpenings++;
+      }
+    }
     let questionOut = question;
 
     // the author's own business phone: redacted everywhere except text_original
@@ -444,6 +480,12 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     personal_data: {
       question_author_column: 'not imported',
       mentions_left_after_anonymization: leftoverMentions, docs_with_mentions_left: leftoverDocs,
+      asker_names_scrubbed: {
+        method: "name parts derived (in memory) from the dropped question_author handle; opening address phrase removed, other capitalized mentions replaced",
+        replies_opening_address_removed: nameScrub.openings, mid_text_replacements: nameScrub.midReplacements,
+        replies_touched: nameScrub.repliesTouched,
+        name_like_openings_removed_by_general_rule: nameScrub.nameLikeOpenings, // audit list: names-review.csv (local only)
+      },
       question_author_handles_found_in_output: handlesInOutput,
       author_phone_redacted_in_text_clean: phoneRedacted,
       phone_like_flagged_for_manual_review_not_masked: phoneFlagged,
@@ -458,7 +500,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     synonym_candidates: { unmapped_entity_tokens_total: unmappedEntities.size, top: topEntries(unmappedEntities, 300) },
   });
 
-  return { source: { id, ...config.source }, videos, docs, disputes, report };
+  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview };
 }
 
 /** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */

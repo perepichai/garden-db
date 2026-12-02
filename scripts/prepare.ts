@@ -45,7 +45,21 @@ writeFileSync(join(out, 'videos.jsonl'), jsonl(result.videos));
 writeFileSync(join(out, 'documents.jsonl'), jsonl(result.docs));
 writeFileSync(join(out, 'disputes.json'), JSON.stringify(result.disputes, null, 2));
 writeFileSync(join(out, 'quality-report.json'), JSON.stringify(result.report, null, 2));
+// LOCAL ONLY (gitignored data/): opening "Name Surname"-like phrases not tied to the asker's handle, for manual review
+writeFileSync(join(out, 'names-review.csv'), '﻿' + ['reply_no,opening_phrase', ...(result.namesReview ?? []).map((n: { no: string; phrase: string }) => `${n.no},"${n.phrase.replace(/"/g, '""')}"`)].join('\n') + '\n');
 writeFileSync(join(out, 'synonyms-applied.json'), JSON.stringify(applied, null, 2));
+// Dictionary for the database: shared seed + this source's applied groups, merged by (type, canonical, crop).
+const { synonymsSeed } = await import(pathToFileURL(join(root, 'sources', 'vocab', 'synonyms.seed.ts')).href);
+const merged = new Map<string, { entity_type: string; canonical: string; crop: string | null; variants: Set<string> }>();
+for (const s of [...synonymsSeed, ...extraSynonyms] as { entity_type: string; canonical: string; crop?: string; variants: string[] }[]) {
+  const k = `${s.entity_type}|${s.canonical}`; // same name + type = same group; keep the crop if either side has one
+  const g = merged.get(k) ?? { entity_type: s.entity_type, canonical: s.canonical, crop: s.crop ?? null, variants: new Set<string>() };
+  g.crop = g.crop ?? s.crop ?? null;
+  [s.canonical, ...s.variants].forEach((v) => g.variants.add(v.toLowerCase().trim()));
+  merged.set(k, g);
+}
+writeFileSync(join(out, 'synonyms.json'), JSON.stringify([...merged.values()].map((g) => ({ ...g, variants: [...g.variants] })), null, 1));
+console.log(`synonyms for the database: ${merged.size} groups`);
 console.log(`synonym groups applied: ${applied.owner.length} owner-confirmed + ${applied.auto_spelling.length} auto (pure spelling)`);
 console.log(`prepared ${result.docs.length} documents, ${result.videos.length} videos, ${result.disputes.length} disputes -> ${out}`);
 console.log(JSON.stringify(result.report, null, 2));

@@ -1,0 +1,18 @@
+{
+  // Type-checking for the Node maintenance scripts and shared config (editor support only; Node strips types at run time).
+  // The Angular app (web/) and Supabase Edge Functions (Deno) have their own configs.
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": false
+  },
+  "include": ["scripts/**/*.ts", "sources/**/*.ts", "supabase/functions/_shared/**/*.ts"]
+}

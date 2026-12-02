@@ -1,0 +1,20 @@
+// Single source of truth for AI settings. Plain constants only (no Node/Deno imports) so it can be
+// imported by the Node maintenance scripts AND by Supabase Edge Functions (Deno).
+// Changing the embedding model/dimensions/version means: new migration for the column, re-run `embed`.
+
+export const aiConfig = {
+  embedding: {
+    provider: 'gemini',
+    model: 'gemini-embedding-001', // chosen by benchmark on the real corpus, see docs/decisions in README
+    dimensions: 768, // <= 2000 (pgvector HNSW limit); must equal documents.embedding vector(768)
+    version: '1', // bump when the embedded text format below changes
+    documentTask: 'RETRIEVAL_DOCUMENT',
+    queryTask: 'RETRIEVAL_QUERY', // the SAME model must embed queries
+    normalize: true, // the API returns un-normalized vectors at 768 dims for this model
+    maxInputChars: 6000, // far above the longest document (3,084 chars)
+    // Free-tier pacing for batch embedding (25 texts per request, no 429 seen at this pace)
+    batchSize: 25,
+    pauseMsBetweenBatches: 14000,
+    maxRetries: 6,
+  },
+} as const;

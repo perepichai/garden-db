@@ -170,7 +170,7 @@ export const proposals: Proposal[] = [
   { canonical: 'Мерпан', type: 'product', variants: ['мерпан'] },
   { canonical: 'бордоская смесь', type: 'product', variants: ['бордоская смесь'] },
   { canonical: 'медный купорос', type: 'product', variants: ['медный купорос'], note: 'one product; not the same as the class below' },
-  { canonical: 'медьсодержащие препараты', type: 'product', variants: ['медьсодержащие', 'медьсодержащие препараты'], note: 'class of products' },
+  { canonical: 'медьсодержащие препараты', type: 'term', variants: ['медьсодержащие', 'медьсодержащие препараты'], confirmed: true, note: 'owner: one class-term group (product class); no specific products attached' },
   { canonical: 'фунгицид', type: 'product', variants: ['фунгицид'] },
   { canonical: 'кальций', type: 'product', variants: ['кальций'] },
   { canonical: 'магний', type: 'product', variants: ['магний'] },

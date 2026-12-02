@@ -120,6 +120,18 @@ on conflict do nothing;`).join('\n')}`,
   });
 }
 
+// synonyms (shared vocabulary; upsert by (type, canonical, crop); removed groups need a migration)
+const synPath = join(prepared, 'synonyms.json');
+if (existsSync(synPath)) {
+  const syn: { entity_type: string; canonical: string; crop: string | null; variants: string[] }[] = JSON.parse(readFileSync(synPath, 'utf8'));
+  stmts.push({
+    name: '06_synonyms',
+    sql: `insert into public.synonyms (entity_type, canonical, variants, crop) values
+${syn.map((g) => `(${str(g.entity_type)}, ${str(g.canonical)}, ${arr(g.variants)}, ${str(g.crop)})`).join(',\n')}
+on conflict (entity_type, canonical, coalesce(crop, '')) do update set variants = excluded.variants;`,
+  });
+}
+
 // ---- run ----------------------------------------------------------------------------------------
 const checkpoint: Record<string, string> = existsSync(ckPath) ? JSON.parse(readFileSync(ckPath, 'utf8')) : {};
 let applied = 0;

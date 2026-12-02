@@ -159,6 +159,8 @@ export default {
   anonymize: {
     ownHandles: ['@aleksandr_matsenko', '@sagentcicom'], // channel authors: public, kept
     mentionReplacement: '[користувач]',
+    // Openings that look like "Name Surname" but are NOT a person (restore after auditing names-review.csv):
+    keepOpenings: [] as string[],
   },
 
   // Video numbers from this one on are Shorts (also detected from `origin`).

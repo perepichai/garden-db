@@ -9,6 +9,7 @@
     "supabase": "supabase"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "supabase": "^3.5.0"
   },
   "dependencies": {
