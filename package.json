@@ -1,0 +1,14 @@
+{
+  "name": "garden-db",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Unofficial multi-source knowledge base on fruit growing and gardening",
+  "type": "module",
+  "scripts": {
+    "check:forbidden": "node scripts/check-forbidden.mjs --all",
+    "supabase": "supabase"
+  },
+  "devDependencies": {
+    "supabase": "^3.5.0"
+  }
+}
