@@ -117,7 +117,7 @@ npm run backup -- --keep 12       # keep the last 12 backups (default 8)
   `garden-db backup` runs `npm run backup` (Sundays, 20:00; output appended to `data/backups/backup.log`).
 - **Off-machine copy (owner-managed):** copy `data/` and `data/backups/` ONLY to a private location (a private cloud
   folder or an external drive, ideally encrypted). **Never GitHub, never a shared or public link**: these files contain
-  commenters' handles and full texts. Where the copy lives (type only, no credentials): _to be filled in by the owner_.
+  commenters' handles and full texts. Where the copy lives (type only, no credentials): **TBD** (the owner makes the first copy later; still pending).
 - When a migration adds a table, add it to `TABLES` in `scripts/backup.ts`.
 
 ## Adding a new source
@@ -161,6 +161,12 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   the author's verbatim text. For transcript fragments (speakers are the channel's author/staff) it is an excerpt. The Supabase advisor
   warns about public definer functions (0028/0029): **accepted by design**, because it is the only way to offer search
   without exposing full texts.
+- **`options` of the search function is ignored for the public.** It used to be overridable by anyone (snippet length,
+  row limits; a test returned 102 rows and 1,654-character snippets). Now `search_documents()` is a thin wrapper over an
+  internal `search_documents_core()` (not callable by anon) and honours `options` only for the service role / database
+  admins. Filters are sanitized (`_clean_filters`): unknown keys, wrong types and oversized lists are ignored.
+  `search_facets()` returns counts by source/crop/type/category/variety/rootstock (disjunctive: a facet ignores its own
+  filter) over the top candidates of the query.
 - **Highlighting** uses the private-use characters U+E000/U+E001 in the snippet. The client must HTML-escape the text and
   then turn the sentinels into `<mark>`.
 - **Anonymization** of third-party comments: the `question_author` column is never imported; `@mentions` are removed;
@@ -172,6 +178,10 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
 - **Tags have provenance.** `varieties` / `rootstocks` come from the source sheet; `varieties_derived` /
   `rootstocks_derived` are derived from the text (exact whole-token match through applied synonym groups) and can be
   recomputed or dropped. Search filters and facets use both.
+- **AI answers** never name private individuals («автор питання» / «коментатор»); a generic name-pattern check on the
+  output only flags (boolean `name_flag` in `ai_log`, no names stored). Every result card will carry a «Повідомити про
+  проблему / прибрати» link that pre-fills the record ID. The residual privacy risk is re-checked before the first
+  public deploy.
 - **Takedown requests.** Set `is_hidden = true` immediately on the record (or on a whole source), review, reply within
   7 days, keep a request log without unnecessary personal data. `is_hidden` is never overwritten by an import.
 - **Publicly shown:** summaries, short snippets and links to the original (YouTube at the timestamp). Substantial parts

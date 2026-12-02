@@ -102,11 +102,11 @@ File names are in English. Column headers are Russian, exactly as exported from 
 
 1. Quotas: globally 150 answers/day, 10 questions/day per user (no frequency limit — the user may ask questions back to back); the day is counted in UTC. Reservation is atomic via a PostgreSQL RPC (check + increment in a single transaction). User = HMAC-SHA256(IP, secret); the raw IP is never stored. Question ≤ 500 characters; max_output_tokens ≤ 800. Every `ask` response returns the quota state: { user_remaining, user_limit, global_exhausted, resets_at (ISO, UTC) }. When exhausted — a dedicated response code: user_limit_reached or global_limit_reached.
 2. Question embedding → search_documents (respecting the user's active filters) → top 12–15 documents; for transcript fragments add neighboring fragments of the same media item (prev/next) as context; hidden documents and sources excluded.
-3. Model instructions: NEVER name private individuals (commenters/askers): refer to them as «автор питання» / «коментатор»; add an output check for names (the asker's name parts are derived from the dropped question_author handle only at import time and are never stored, so the runtime check must rely on the already-scrubbed context plus generic name-like patterns); answer in the language of the question, concisely, ONLY on the basis of the provided sources, without the model's own agronomic knowledge; attribute claims to sources by name when sources differ; contradictions (open disputes or conflicting sources) — show all versions with their sources; prices and availability may be outdated; the model does not speak on behalf of any source.
+3. Model instructions: NEVER name private individuals (commenters/askers): refer to them as «автор питання» / «коментатор»; add a generic name-pattern check on the output that ONLY FLAGS (it logs a boolean `name_flag` to ai_log, stores no names and never rewrites agronomic text; the asker's name parts are derived from the dropped question_author handle only at import time and are never stored, so the runtime check relies on the already-scrubbed context plus generic patterns; hashed name stems are rejected because they are reversible); answer in the language of the question, concisely, ONLY on the basis of the provided sources, without the model's own agronomic knowledge; attribute claims to sources by name when sources differ; contradictions (open disputes or conflicting sources) — show all versions with their sources; prices and availability may be outdated; the model does not speak on behalf of any source.
 4. The model returns JSON: { claims: [{ text, source_ids[] }], not_found: bool }. The server drops source_ids not present in this query's search results; claims without valid sources are not shown; if evidence is insufficient — «у базі недостатньо даних».
 5. Providers: Gemini (Free, Flash/Flash-Lite) → Groq (Free) → refusal with search results; handle 429 and timeouts.
 6. To the client: claims with clickable [n] + list of sources (id, source name, type, url, date) + quota state.
-7. ai_log: question, source_ids, provider, not_found, time. No IP and no personal data.
+7. ai_log: question, source_ids, provider, not_found, name_flag (boolean), time. No IP and no personal data.
 
 ## Stage 4. Pre-generated summaries (summaries table)
 
@@ -120,6 +120,7 @@ File names are in English. Column headers are Russian, exactly as exported from 
 
 - A neutral site and domain name, NOT tied to any source name and not to a single crop (suggest 3–5).
 - Home: search + «Запитати AI», example questions, chips for crops, varieties and topics.
+- Every result card has a small «Повідомити про проблему / прибрати» link that pre-fills the record ID in the takedown contact. Re-check the residual privacy risk before the FIRST public deploy.
 - Pages: crop, variety, topic, source (description + its materials), media item (fragments + answers), «Про проєкт».
 - AI limit on the site:
   - under the «Запитати AI» field a short hint: «до 10 питань на добу; пошук і сторінки — без обмежень»;
