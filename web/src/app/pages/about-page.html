@@ -12,22 +12,22 @@
     <p class="notice notice-error" role="alert">База тимчасово недоступна, спробуйте пізніше.</p>
   } @else if (sources.isLoading()) {
     <p class="status">Завантажую список джерел…</p>
-  } @else if (sources.hasValue()) {
+  } @else {
     <ul class="source-list">
-      @for (s of sources.value(); track s.id) {
+      @for (s of sourceViews(); track s.id) {
         <li>
           <h3>
-            @if (link(s.url); as href) {
-              <a [href]="href" target="_blank" rel="noopener noreferrer">{{ s.name }} ↗</a>
+            @if (s.href) {
+              <a [href]="s.href" target="_blank" rel="noopener noreferrer">{{ s.name }} ↗</a>
             } @else {
               {{ s.name }}
             }
           </h3>
-          @if (s.attribution_text) {
-            <p>{{ s.attribution_text }}</p>
+          @if (s.attribution) {
+            <p>{{ s.attribution }}</p>
           }
-          @if (s.collected_at) {
-            <p class="meta">Матеріали зібрано: {{ collected(s.collected_at) }}</p>
+          @if (s.collected) {
+            <p class="meta">Матеріали зібрано: {{ s.collected }}</p>
           }
         </li>
       }

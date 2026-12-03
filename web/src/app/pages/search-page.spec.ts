@@ -1,0 +1,111 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { Observable, of, throwError } from 'rxjs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Api } from '../core/api';
+import { DbUnavailableError } from '../core/errors';
+import { FacetRow, SearchRow } from '../core/search.model';
+import { SearchPage } from './search-page';
+
+const hit: SearchRow = {
+  id: 382,
+  source_id: 's',
+  source_name: 'Питомник',
+  doc_type: 'answer',
+  url: 'https://www.youtube.com/watch?v=abc',
+  media_youtube_id: 'abc',
+  media_title: 'Формування саду',
+  timestamp_start: null,
+  timestamp_end: null,
+  doc_date: '2026-03-01',
+  date_approx: true,
+  crops: ['sweet_cherry'],
+  categories: [],
+  varieties: ['Staccato'],
+  rootstocks: [],
+  low_info: false,
+  snippet: 'Кербовку на ПЕРСИКЕ <b>x</b> делать нельзя',
+  snippet_kind: 'summary',
+};
+const facet: FacetRow = { facet: 'crop', value: 'peach', label: 'Персик', n: 3 };
+
+function fakeApi(
+  over: Partial<Record<'search' | 'facets' | 'crops', () => Observable<unknown>>> = {},
+) {
+  return {
+    search: vi.fn(over.search ?? (() => of([hit]))),
+    facets: vi.fn(over.facets ?? (() => of([facet]))),
+    crops: vi.fn(over.crops ?? (() => of([{ slug: 'peach', label_uk: 'Персик' }]))),
+  };
+}
+
+async function open(url: string, api: ReturnType<typeof fakeApi>) {
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([{ path: '', component: SearchPage }]),
+      { provide: Api, useValue: api },
+    ],
+  });
+  const harness = await RouterTestingHarness.create();
+  await harness.navigateByUrl(url, SearchPage);
+  await harness.fixture.whenStable();
+  return harness;
+}
+
+describe('SearchPage', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('shows examples and crop chips without a query, and does not search', async () => {
+    const api = fakeApi();
+    const h = await open('/', api);
+    const text = (h.routeNativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('З чого почати');
+    expect(text).toContain('Персик');
+    expect(api.search).not.toHaveBeenCalled();
+  });
+
+  it('renders result cards with highlight, label, original link and takedown link', async () => {
+    const api = fakeApi();
+    const h = await open('/?q=кербовка', api);
+    const el = h.routeNativeElement as HTMLElement;
+    expect(api.search).toHaveBeenCalledWith({ q: 'кербовка', filters: {} }, 20);
+    expect(el.querySelectorAll('.card')).toHaveLength(1);
+    expect(el.querySelector('.tag-short')?.textContent).toContain('коротко');
+    expect(el.querySelector('mark')?.textContent).toBe('ПЕРСИКЕ');
+    expect(el.querySelector<HTMLAnchorElement>('.card footer a[target]')?.href).toBe(
+      'https://www.youtube.com/watch?v=abc',
+    );
+    expect(el.querySelector('.report')?.getAttribute('href')).toContain('report=382');
+  });
+
+  it('renders markup in a snippet as text, never as HTML', async () => {
+    const h = await open('/?q=x', fakeApi());
+    const el = h.routeNativeElement as HTMLElement;
+    expect(el.querySelector('.snippet b')).toBeNull();
+    expect(el.querySelector('.snippet')?.textContent).toContain('<b>x</b>');
+  });
+
+  it('passes URL filters to the API and marks active facets', async () => {
+    const api = fakeApi();
+    const h = await open('/?q=x&crop=peach', api);
+    expect(api.search).toHaveBeenCalledWith({ q: 'x', filters: { crop: ['peach'] } }, 20);
+    const box = (h.routeNativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      '.facets input[type=checkbox]',
+    );
+    expect(box?.checked).toBe(true);
+  });
+
+  it('shows the friendly message when the database is unavailable', async () => {
+    const api = fakeApi({ search: () => throwError(() => new DbUnavailableError()) });
+    const h = await open('/?q=x', api);
+    expect((h.routeNativeElement as HTMLElement).textContent).toContain(
+      'База тимчасово недоступна, спробуйте пізніше',
+    );
+  });
+
+  it('shows an empty-result message', async () => {
+    const h = await open('/?q=zzz', fakeApi({ search: () => of([]) }));
+    expect((h.routeNativeElement as HTMLElement).textContent).toContain('Нічого не знайдено');
+  });
+});

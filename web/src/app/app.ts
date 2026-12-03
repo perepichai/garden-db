@@ -27,6 +27,83 @@ import { appConfig } from './core/config';
       </div>
     </footer>
   `,
+  styles: `
+    .container {
+      width: min(100%, 72rem);
+      margin-inline: auto;
+      padding-inline: 16px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 8px;
+      top: -48px;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      padding: 8px 12px;
+      border-radius: 6px;
+      z-index: 10;
+
+      &:focus {
+        top: 8px;
+      }
+    }
+
+    .site-header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+
+      .bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-height: 56px;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        font-weight: 700;
+        font-size: 1.15rem;
+        color: var(--text);
+        text-decoration: none;
+      }
+
+      nav {
+        display: flex;
+        gap: 16px;
+      }
+
+      nav a {
+        color: var(--muted);
+        text-decoration: none;
+        padding: 6px 2px;
+        border-bottom: 2px solid transparent;
+      }
+
+      nav a.active,
+      nav a:hover {
+        color: var(--text);
+        border-bottom-color: var(--accent);
+      }
+    }
+
+    main {
+      padding-block: 20px 40px;
+      min-height: 60vh;
+
+      &:focus {
+        outline: none;
+      }
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.875rem;
+      padding-block: 16px;
+    }
+  `,
 })
 export class App {
   protected readonly name = appConfig.siteName;

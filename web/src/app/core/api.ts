@@ -1,4 +1,6 @@
-import { Service } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Service, inject } from '@angular/core';
+import { Observable } from 'rxjs';
 import { appConfig } from './config';
 import {
   CropRow,
@@ -8,45 +10,15 @@ import {
   SearchRow,
   SearchState,
   SourceRow,
-} from './models';
+} from './search.model';
 
-/** Thrown for any network/timeout/server problem; the UI shows one friendly message. */
-export class DbUnavailableError extends Error {
-  constructor() {
-    super('db-unavailable');
-  }
-}
-
+/** Read-only access to the public API (search functions and the explicitly granted columns). */
 @Service()
 export class Api {
+  private readonly http = inject(HttpClient);
   private readonly base = `${appConfig.supabaseUrl}/rest/v1/`;
 
-  private async request<T>(path: string, init: RequestInit, outer?: AbortSignal): Promise<T> {
-    const timeout = AbortSignal.timeout(appConfig.requestTimeoutMs);
-    const signal = outer ? AbortSignal.any([outer, timeout]) : timeout;
-    let res: Response;
-    try {
-      res = await fetch(this.base + path, {
-        ...init,
-        signal,
-        headers: {
-          apikey: appConfig.supabasePublishableKey,
-          'content-type': 'application/json',
-        },
-      });
-    } catch (e) {
-      if (outer?.aborted) throw e; // the caller cancelled: not an outage
-      throw new DbUnavailableError();
-    }
-    if (!res.ok) throw new DbUnavailableError();
-    try {
-      return (await res.json()) as T;
-    } catch {
-      throw new DbUnavailableError();
-    }
-  }
-
-  private filtersPayload(state: SearchState): Record<string, string[]> {
+  static filtersPayload(state: SearchState): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const key of Object.keys(FACET_PARAMS) as FacetKey[]) {
       const v = state.filters[key];
@@ -55,46 +27,31 @@ export class Api {
     return out;
   }
 
-  search(state: SearchState, limit: number, signal?: AbortSignal): Promise<SearchRow[]> {
-    return this.request<SearchRow[]>(
-      'rpc/search_documents',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          query_text: state.q,
-          filters: this.filtersPayload(state),
-          result_limit: limit,
-        }),
-      },
-      signal,
+  search(state: SearchState, limit: number): Observable<SearchRow[]> {
+    return this.http.post<SearchRow[]>(this.base + 'rpc/search_documents', {
+      query_text: state.q,
+      filters: Api.filtersPayload(state),
+      result_limit: limit,
+    });
+  }
+
+  facets(state: SearchState): Observable<FacetRow[]> {
+    return this.http.post<FacetRow[]>(this.base + 'rpc/search_facets', {
+      query_text: state.q,
+      filters: Api.filtersPayload(state),
+    });
+  }
+
+  crops(): Observable<CropRow[]> {
+    return this.http.get<CropRow[]>(
+      this.base + 'crops?select=slug,label_uk&is_active=eq.true&order=sort_order',
     );
   }
 
-  facets(state: SearchState, signal?: AbortSignal): Promise<FacetRow[]> {
-    return this.request<FacetRow[]>(
-      'rpc/search_facets',
-      {
-        method: 'POST',
-        body: JSON.stringify({ query_text: state.q, filters: this.filtersPayload(state) }),
-      },
-      signal,
-    );
-  }
-
-  crops(signal?: AbortSignal): Promise<CropRow[]> {
-    return this.request<CropRow[]>(
-      'crops?select=slug,label_uk&is_active=eq.true&order=sort_order',
-      { method: 'GET' },
-      signal,
-    );
-  }
-
-  sources(signal?: AbortSignal): Promise<SourceRow[]> {
+  sources(): Observable<SourceRow[]> {
     // explicit columns: anonymous column grants are minimal, `select=*` is rejected by design
-    return this.request<SourceRow[]>(
-      'sources?select=id,name,type,url,attribution_text,collected_at&order=name',
-      { method: 'GET' },
-      signal,
+    return this.http.get<SourceRow[]>(
+      this.base + 'sources?select=id,name,type,url,attribution_text,collected_at&order=name',
     );
   }
 }

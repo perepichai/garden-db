@@ -1,0 +1,16 @@
+.prose {
+  max-width: 46rem;
+}
+
+.source-list {
+  list-style: none;
+  padding: 0;
+
+  li {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 4px 16px;
+    margin-bottom: 8px;
+  }
+}

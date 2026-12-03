@@ -1,20 +1,20 @@
 <section class="search-box" aria-labelledby="search-title">
   <h1 id="search-title" class="visually-hidden">Пошук по базі знань</h1>
-  <form class="search-form" role="search" (submit)="submit($event, box.value)">
+  <form class="search-form" role="search" (submit)="onSubmit($event)">
     <label for="q" class="visually-hidden">Що шукаємо?</label>
     <input
-      #box
       id="q"
-      name="q"
       type="search"
-      maxlength="500"
       autocomplete="off"
       enterkeyhint="search"
       placeholder="Наприклад: кербовка коли, запилювач для Фолфера"
-      [value]="state().q"
+      [formField]="searchForm.q"
     />
     <button type="submit" class="btn btn-primary">Шукати</button>
   </form>
+  @if (searchForm.q().invalid()) {
+    <p class="notice notice-error" role="alert">{{ searchForm.q().errors()[0].message }}</p>
+  }
   <p class="hint">
     Пошук і сторінки — без обмежень. Матеріали — мовою оригіналу (переважно російською).
   </p>
@@ -70,11 +70,7 @@
               @for (f of g.items; track f.value) {
                 <li>
                   <label>
-                    <input
-                      type="checkbox"
-                      [checked]="selected(g.key, f.value)"
-                      (change)="toggle(f)"
-                    />
+                    <input type="checkbox" [checked]="f.checked" (change)="toggle(f)" />
                     <span>{{ f.label }}</span>
                     <span class="count">{{ f.n }}</span>
                   </label>
@@ -87,81 +83,85 @@
     </aside>
 
     <section class="results" aria-live="polite" [attr.aria-busy]="results.isLoading()">
-      @if (results.isLoading() && rows().length === 0) {
-        <p class="status">Шукаю в базі…</p>
-      } @else if (rows().length === 0) {
-        <p class="status">Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.</p>
-      } @else {
-        <p class="status">Знайдено: {{ rows().length }}{{ canLoadMore() ? '+' : '' }}</p>
-        <ol class="cards">
-          @for (r of rows(); track r.id) {
-            <li class="card">
-              <header>
-                <span class="source">{{ r.source_name }}</span>
-                <span class="meta"
-                  >{{ typeLabel(r.doc_type) }}
-                  @if (r.doc_date) {
-                    · {{ dateLabel(r.doc_date, r.date_approx) }}
-                  }
-                </span>
-              </header>
-              @if (r.media_title) {
-                <h3>
-                  {{ r.media_title }}
-                  @if (r.timestamp_start !== null) {
-                    <span class="time"> · {{ clock(r.timestamp_start) }}</span>
-                  }
-                </h3>
-              }
-              <p class="snippet">
-                @if (r.snippet_kind === 'summary') {
-                  <span class="tag-short">коротко</span>
+      @boundary {
+        @if (results.isLoading() && cards().length === 0) {
+          <p class="status">Шукаю в базі…</p>
+        } @else if (cards().length === 0) {
+          <p class="status">Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.</p>
+        } @else {
+          <p class="status">Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}</p>
+          <ol class="cards">
+            @for (c of cards(); track c.id) {
+              <li class="card">
+                <header>
+                  <span class="source">{{ c.source }}</span>
+                  <span class="meta"
+                    >{{ c.kind }}
+                    @if (c.date) {
+                      · {{ c.date }}
+                    }
+                  </span>
+                </header>
+                @if (c.title) {
+                  <h3>
+                    {{ c.title }}
+                    @if (c.time) {
+                      <span class="time"> · {{ c.time }}</span>
+                    }
+                  </h3>
                 }
-                @for (s of segments(r.snippet); track $index) {
-                  @if (s.mark) {
-                    <mark>{{ s.text }}</mark>
-                  } @else {
-                    {{ s.text }}
+                <p class="snippet">
+                  @if (c.isSummary) {
+                    <span class="tag-short">коротко</span>
                   }
+                  @for (s of c.segments; track $index) {
+                    @if (s.mark) {
+                      <mark>{{ s.text }}</mark>
+                    } @else {
+                      {{ s.text }}
+                    }
+                  }
+                </p>
+                @if (c.tags.length) {
+                  <ul class="tags" aria-label="Згадані сорти та підщепи">
+                    @for (t of c.tags; track t) {
+                      <li>{{ t }}</li>
+                    }
+                  </ul>
                 }
-              </p>
-              @if (r.varieties.length || r.rootstocks.length) {
-                <ul class="tags" aria-label="Згадані сорти та підщепи">
-                  @for (v of r.varieties; track v) {
-                    <li>{{ v }}</li>
+                <footer>
+                  @if (c.href) {
+                    <a [href]="c.href" target="_blank" rel="noopener noreferrer"
+                      >Оригінал на YouTube ↗</a
+                    >
                   }
-                  @for (v of r.rootstocks; track v) {
-                    <li>{{ v }}</li>
-                  }
-                </ul>
-              }
-              <footer>
-                @if (link(r.url); as href) {
-                  <a [href]="href" target="_blank" rel="noopener noreferrer"
-                    >Оригінал на YouTube ↗</a
+                  <a
+                    class="report"
+                    routerLink="/about"
+                    [queryParams]="{ report: c.id }"
+                    fragment="contact"
+                    >Повідомити про проблему / прибрати</a
                   >
-                }
-                <a
-                  class="report"
-                  routerLink="/about"
-                  [queryParams]="{ report: r.id }"
-                  fragment="contact"
-                  >Повідомити про проблему / прибрати</a
-                >
-              </footer>
-            </li>
+                </footer>
+              </li>
+            }
+          </ol>
+          @if (canLoadMore()) {
+            <button
+              type="button"
+              class="btn"
+              (click)="moreResults()"
+              [disabled]="results.isLoading()"
+            >
+              Показати більше
+            </button>
           }
-        </ol>
-        @if (canLoadMore()) {
-          <button
-            type="button"
-            class="btn"
-            (click)="moreResults()"
-            [disabled]="results.isLoading()"
-          >
-            Показати більше
-          </button>
         }
+      } @error {
+        <div class="notice notice-error" role="alert">
+          <p>Не вдалося показати результати.</p>
+          <button type="button" class="btn" (click)="$reset()">Спробувати ще раз</button>
+        </div>
       }
     </section>
   </div>
