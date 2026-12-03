@@ -48,6 +48,14 @@ writeFileSync(join(out, 'quality-report.json'), JSON.stringify(result.report, nu
 // LOCAL ONLY (gitignored data/): opening "Name Surname"-like phrases not tied to the asker's handle, for manual review
 writeFileSync(join(out, 'names-review.csv'), '﻿' + ['reply_no,opening_phrase', ...(result.namesReview ?? []).map((n: { no: string; phrase: string }) => `${n.no},"${n.phrase.replace(/"/g, '""')}"`)].join('\n') + '\n');
 writeFileSync(join(out, 'synonyms-applied.json'), JSON.stringify(applied, null, 2));
+// LOCAL ONLY: what the personal-data rules could not decide (the owner reviews only these)
+const qq = (s: string) => '"' + String(s).replace(/"/g, '""') + '"';
+const keptByTok = new Map<string, { n: number; ex: any }>();
+for (const k of (result.piiKeptOpeners ?? []) as any[]) { const key = k.token.toLowerCase(); const e = keptByTok.get(key) ?? { n: 0, ex: k }; e.n++; keptByTok.set(key, e); }
+writeFileSync(join(out, 'pii-openers-kept.csv'), '\ufeff' + ['token,occurrences,example_record,example_field,example_context  (OPTIONAL audit: rare words that open a sentence, kept as ordinary words)',
+  ...[...keptByTok].sort((a, b) => b[1].n - a[1].n).map(([t, e]) => [qq(t), e.n, e.ex.record, e.ex.field, qq(e.ex.context)].join(','))].join('\n') + '\n');
+writeFileSync(join(out, 'pii-leftovers.csv'), '\ufeff' + ['n,record,field,kind,token,context,reason',
+  ...(result.piiLeftovers ?? []).map((r: any, i: number) => [i + 1, r.record, r.field, r.kind, qq(r.token), qq(r.context), qq(r.reason)].join(','))].join('\n') + '\n');
 // Dictionary for the database: shared seed + this source's applied groups, merged by (type, canonical, crop).
 const { synonymsSeed } = await import(pathToFileURL(join(root, 'sources', 'vocab', 'synonyms.seed.ts')).href);
 const merged = new Map<string, { entity_type: string; canonical: string; crop: string | null; variants: Set<string> }>();

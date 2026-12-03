@@ -172,6 +172,27 @@ export default {
     ] as { type: string; no: string; why: string; pattern: string; replacement: string }[],
   },
 
+  // Speaker values -> ROLES (an array; never a name or a region). Owner decision, Phase A1. Ordered PATTERNS, first match
+  // wins; they deliberately contain no personal names or places (the committed config must not carry them).
+  // roles: author | nursery_channel | nursery_staff | garden_owner | guest | other | unknown
+  speakerRoles: [
+    { pattern: '^@aleksandr_matsenko$', roles: ['author'] },
+    { pattern: '^@sagentcicom$', roles: ['nursery_channel'] },
+    { pattern: '^Автор \\(сын', roles: ['nursery_staff'] },                       // the author's relative who works at the nursery
+    { pattern: '^Автор; собеседник', roles: ['author', 'guest'] },
+    { pattern: '^Автор; ведущий', roles: ['author', 'nursery_staff'] },
+    { pattern: '^Автор / другие', roles: ['author', 'other'] },
+    { pattern: '^Автор.*(хозяин сада)|^Хозяин сада / автор', roles: ['author', 'garden_owner'] },
+    { pattern: '^Хозяин сада$', roles: ['garden_owner'] },
+    { pattern: '^Клиент питомника', roles: ['guest'] },
+    { pattern: '^Ведущий питомник', roles: ['nursery_staff'] },
+    { pattern: '^(Автор|Маценко)', roles: ['author'] },
+  ] as { pattern: string; roles: string[] }[],
+
+  // Personal-data pass (scripts/lib/pii.ts). The owner's lists of public experts / private names live in the LOCAL file
+  // data/<source_id>/pii-rules.json (real names are never written into this committed file).
+  pii: { contactPlaceholder: '[контакти]' },
+
   // Tags derived from the TEXT (exact whole-token match through applied synonym groups; no fuzzy), stored apart
   // from the sheet's own tags so they can be recomputed or dropped. Variants shorter than minLetters are ignored;
   // `exclude` lists canonical names that are ordinary words or given names.

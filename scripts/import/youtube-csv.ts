@@ -7,6 +7,8 @@ import {
   type ColumnCheck, type Row,
 } from '../lib/common.ts';
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
+import { givenNames, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
+import { buildPii, newPiiLog, type PiiRules } from '../lib/pii.ts';
 
 type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
 
@@ -23,6 +25,7 @@ export interface PreparedDoc {
   is_hidden: boolean; duplicate_of: string | null; // duplicate_of = source_doc_id of the kept version
   // tags derived from the text through confirmed synonym groups (kept apart from the sheet's own tags)
   varieties_derived: string[]; rootstocks_derived: string[];
+  speaker_roles: string[]; // roles, never a name (the `speaker` text is dropped)
 }
 export interface PreparedVideo {
   source_id: string; source_media_id: string; title: string; url: string; kind: string;
@@ -177,14 +180,14 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     return idv;
   };
   const sameText: { a: string; b: string }[] = [];
-  const push = (d: Omit<PreparedDoc, 'content_hash' | 'is_hidden' | 'duplicate_of' | 'varieties_derived' | 'rootstocks_derived'>, url: string | null) => {
+  const push = (d: Omit<PreparedDoc, 'content_hash' | 'is_hidden' | 'duplicate_of' | 'varieties_derived' | 'rootstocks_derived' | 'speaker_roles'>, url: string | null) => {
     const content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
     const label = `${d.doc_type} №${d.legacy_no}`;
     const prev = seen.get(content_hash);
     if (prev) sameText.push({ a: prev.no, b: label }); // identical text, different record: BOTH are kept
     else seen.set(content_hash, { no: label, url });
     if (otherSourceHashes.has(content_hash)) dupCross.push(label);
-    docs.push({ ...d, content_hash, is_hidden: false, duplicate_of: null, varieties_derived: [], rootstocks_derived: [] });
+    docs.push({ ...d, content_hash, is_hidden: false, duplicate_of: null, varieties_derived: [], rootstocks_derived: [], speaker_roles: [] });
   };
   const phoneRe = /(\+?\d[\d\s\-()]{8,}\d)/;
   const SERVICE = new RegExp(config.cleaning.removePatterns.join('|'), 'iu');
@@ -394,6 +397,78 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     redactionLog.push({ no: `${rule.type} #${rule.no}`, why: rule.why, hits });
   }
 
+  // ---- speakers -> roles (never a name or a region) ---------------------------------------------------------------
+  const unknownSpeakers = new Map<string, number>();
+  for (const d of docs) {
+    const key = (d.speaker ?? '').trim();
+    const known = config.speakerRoles.find((r) => new RegExp(r.pattern, 'iu').test(key))?.roles;
+    d.speaker_roles = known ? [...known] : key ? ['unknown'] : [];
+    if (key && !known) unknownSpeakers.set(key, (unknownSpeakers.get(key) ?? 0) + 1);
+    d.speaker = null;
+  }
+
+  // ---- personal-data rules (Phase A2): rules from the owner review; lists of public/private names from the LOCAL file ----
+  const rulesPath = join(dataDir, 'pii-rules.json');
+  const piiRules: PiiRules = existsSync(rulesPath) ? JSON.parse(readFileSync(rulesPath, 'utf8')) : { publicTokens: [], privateNames: [] };
+  const protectForPii = new Set<string>(protectWords);
+  for (const h of config.anonymize.ownHandles) for (const w of h.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 3) protectForPii.add(w);
+  const pii = buildPii({
+    texts: docs.flatMap((d) => [d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]),
+    protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, ownHandles: [...config.anonymize.ownHandles],
+    rules: piiRules, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
+  });
+  const piiLog = newPiiLog();
+  for (const d of docs) {
+    const rec = d.doc_type[0] + d.legacy_no;
+    const recToks = new Set<string>();
+    for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
+      const v = d[f];
+      if (v) d[f] = pii.scrub(v, f, rec, piiLog, recToks);
+    }
+    d.terms = d.terms.map((t) => pii.scrub(t, 'terms', rec, piiLog, recToks));
+    // the same name elsewhere in the SAME record (other field, other case, inflected) goes too
+    for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
+      const v = d[f];
+      if (v) d[f] = pii.propagate(v, recToks, piiLog);
+    }
+    d.terms = d.terms.map((t) => pii.propagate(t, recToks, piiLog)).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.text_clean = clean(d.text_clean);
+    d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
+  }
+  // Names that were redacted as part of a pair (or as a private name) are not ordinary words: redact them in EVERY record
+  // (e.g. a surname that appears alone elsewhere). Public / vocabulary tokens are already excluded from this set.
+  const globalNames = new Set([...piiLog.redactedTokens].filter((t) => t.length >= 4));
+  for (const d of docs) {
+    for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
+      const v = d[f];
+      if (v) d[f] = pii.propagate(v, globalNames, piiLog, 'propagated_global');
+    }
+    d.terms = d.terms.map((t) => pii.propagate(t, globalNames, piiLog, 'propagated_global')).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.text_clean = clean(d.text_clean);
+    d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
+  }
+  // the same finding appears in text_original AND text_clean: one row per (record, kind, token)
+  const seenLeft = new Set<string>();
+  const piiLeftovers = piiLog.leftovers.filter((l) => { const k = l.record + '|' + l.kind + '|' + l.token; if (seenLeft.has(k)) return false; seenLeft.add(k); return true; });
+  for (const e of piiLog.pairRecords.values()) {
+    if (e.records.size >= 2) piiLeftovers.push({ ...e.first, reason: 'redacted pair seen in ' + e.records.size + ' records: public expert? (add to publicTokens to keep)' });
+  }
+  // oracle: every token the rules removed (plus the owner's own list, if any) must be gone from every output field
+  const oraclePath = join(dataDir, 'pii-oracle.txt');
+  const oracleTokens = new Set<string>([...piiLog.redactedTokens].filter((t) => t.length >= 4));
+  if (existsSync(oraclePath)) {
+    for (const l of readFileSync(oraclePath, 'utf8').split(/\r?\n/)) if (l.trim().length >= 3) oracleTokens.add(l.trim().toLowerCase().replace(/ё/g, 'е'));
+  }
+  let oracleRemaining = 0;
+  const oracleList: { record: string; token: string }[] = []; // LOCAL report only
+  const oracleDocs = new Set<string>();
+  for (const d of docs) {
+    const words = new Set(
+      [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean)
+        .flatMap((s) => (s as string).toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}]+/u)));
+    for (const t of oracleTokens) if (words.has(t)) { oracleRemaining++; oracleDocs.add(d.doc_type[0] + d.legacy_no); oracleList.push({ record: d.doc_type[0] + d.legacy_no, token: t }); }
+  }
+
   // ---- tags derived from the text (exact whole-token match, applied synonym groups only) ------------------------
   const normText = (s: string) => ' ' + s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
   const exclude = new Set<string>(config.derivedTags.exclude);
@@ -556,7 +631,14 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     synonym_candidates: { unmapped_entity_tokens_total: unmappedEntities.size, top: topEntries(unmappedEntities, 300) },
   });
 
-  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview };
+  (report as any).pii = {
+    kept_rare_sentence_openers: new Set(piiLog.keptOpeners.map((k) => k.record + '|' + k.token.toLowerCase())).size,
+    redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,
+    oracle: { tokens_checked: oracleTokens.size, occurrences_still_present: oracleRemaining, records: oracleDocs.size, remaining: oracleList },
+    speaker_roles_unknown_values: [...unknownSpeakers],
+    private_rules_loaded: piiRules.privateNames.length, public_tokens_loaded: piiRules.publicTokens.length,
+  };
+  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners };
 }
 
 /** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */

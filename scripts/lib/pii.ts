@@ -1,0 +1,196 @@
+// Rule-based removal of personal data from scrubbed text (Phase A2). Used by the import adapter, so every re-import
+// keeps the redactions. Owner rules (Phase A1 review):
+//   a) public persons (channel author, cited public experts) + all vocabulary are NEVER redacted;
+//   b) auto-redact: capitalized name PAIRS not in the allowlist/vocab; single capitalized words in ADDRESS position
+//      (text/sentence start, text end, or followed by "!" / ",") not in the allowlist/vocab; initials next to a
+//      redacted name or with an unknown surname; strong phone numbers; e-mails; foreign @handles; profile links;
+//      private names from the local rules file (anywhere, or only as a form of address when flagged);
+//   c) nicknames with digits/underscores are treated as product/variety codes unless in address position or after "@";
+//   d) other single capitalized words (places, brands, inflected varieties...) are KEPT;
+//   e) anything the rules cannot decide is logged as a LEFTOVER for the owner (undecided initials, doubtful phones,
+//      redacted pairs that recur across records and may be public experts).
+// No personal name is ever written by this module into a committed file: rules come from data/<id>/pii-rules.json.
+
+const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
+// a hyphen belongs to a word only BETWEEN letters ("Иванов-Петров"), never trailing ("Иван-", "Иван--")
+const WORD = /\p{L}[\p{L}'’]*(?:-\p{L}[\p{L}'’]*)*/gu;
+
+export interface PiiRules {
+  publicTokens: string[];
+  privateNames: { stem: string; onlyAddress?: boolean }[];
+}
+export interface PiiOptions {
+  texts: string[]; // the whole corpus (all fields): statistics for the "is this a common word?" test
+  protect: ReadonlySet<string>; // variety / rootstock / product / term words and the channel's own handles
+  placeStems: string[];
+  orgStems: string[];
+  notNameStems: string[];
+  givenNames: string[];
+  ownHandles: string[];
+  rules: PiiRules;
+  namePlaceholder: string;
+  contactPlaceholder: string;
+}
+export interface Leftover { record: string; field: string; kind: string; token: string; context: string; reason: string }
+export interface PiiLog {
+  redacted: Record<string, number>; // by kind
+  redactedTokens: Set<string>; // normalized tokens that were removed (for the oracle check)
+  leftovers: Leftover[];
+  keptOpeners: Leftover[]; // rare capitalized sentence openers kept as ordinary words (optional audit list)
+  pairRecords: Map<string, { records: Set<string>; first: Leftover }>; // redacted pairs, to flag recurring ones
+}
+export const newPiiLog = (): PiiLog => ({ redacted: {}, redactedTokens: new Set(), leftovers: [], keptOpeners: [], pairRecords: new Map() });
+
+interface Span { s: number; e: number; rep: string; kind: string; token: string }
+
+export function buildPii(o: PiiOptions) {
+  const lowerFreq = new Map<string, number>();
+  for (const t of o.texts) for (const m of t.matchAll(WORD)) if (/^\p{Ll}/u.test(m[0])) { const k = norm(m[0]); lowerFreq.set(k, (lowerFreq.get(k) ?? 0) + 1); }
+  const prefixFreq = new Map<string, number>();
+  for (const [w, n] of lowerFreq) if (w.length >= 6) prefixFreq.set(w.slice(0, 5), (prefixFreq.get(w.slice(0, 5)) ?? 0) + n);
+  const protectStems = [...o.protect].filter((w) => w.length >= 4).map((w) => w.slice(0, Math.max(4, w.length - 1)));
+  const startsWithAny = (w: string, stems: string[]) => stems.some((s) => w.startsWith(s));
+  const own = o.ownHandles.map(norm);
+
+  const given = o.givenNames.map(norm);
+  const isGivenName = (n: string) => given.some((g) => n === g || (n.startsWith(g) && n.length - g.length <= 2));
+  const isSurnameLike = (n: string) => n.length >= 6 && /(ов|ова|ову|ев|ева|еву|ин|ина|ыну|ын|ына|ский|ская|ского|енко|енка|юк|чук|ых|ких|вич|ович|евич)$/.test(n);
+  // "ordinary word": shares a stem with a lower-case word elsewhere in the corpus (relaxed test for sentence openers)
+  const isOrdinaryOpener = (n: string) => (lowerFreq.get(n) ?? 0) >= 1 || (n.length >= 6 && (prefixFreq.get(n.slice(0, 5)) ?? 0) >= 1);
+  const isSentenceStart = (t: string, idx: number) => idx <= 2 || /(^|[.!?…\n]\s*["«(]?)$/u.test(t.slice(Math.max(0, idx - 24), idx));
+  const publicTok = o.rules.publicTokens.map(norm);
+  const isPublicToken = (n: string) => publicTok.some((p) => n === p || (n.startsWith(p) && n.length - p.length <= (p.length <= 4 ? 2 : 3)));
+  const isCommonWord = (w: string) => {
+    const n = norm(w);
+    if ((lowerFreq.get(n) ?? 0) >= 2) return true;
+    if (n.length >= 6 && (prefixFreq.get(n.slice(0, 5)) ?? 0) >= 3) return true;
+    return protectStems.some((st) => n.startsWith(st));
+  };
+  const isKnownNonPrivate = (n: string) =>
+    o.protect.has(n) || startsWithAny(n, o.placeStems) || startsWithAny(n, o.orgStems) || startsWithAny(n, o.notNameStems) || isPublicToken(n);
+  // a capitalized given name stays a candidate even when its stem looks like an ordinary word ("Максим" ~ "максимально")
+  const isCandidate = (w: string) => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !isKnownNonPrivate(norm(w)) && (isGivenName(norm(w)) || !isCommonWord(w));
+  const privateHit = (n: string) => o.rules.privateNames.find((p) => n.startsWith(norm(p.stem)) && n.length - norm(p.stem).length <= 3);
+
+  // address position (a vocative): followed by "!" / "," / ":", right after a greeting or title, or the last word of the
+  // text after a comma or dash ("... спасибо, Иван."). NOT any capitalized word that merely opens a sentence.
+  const isAddress = (t: string, idx: number, len: number) => {
+    const before = t.slice(Math.max(0, idx - 24), idx);
+    const after = t.slice(idx + len);
+    return /^\s?[!,:]/u.test(after) ||
+      /(здравствуй|добрый|доброго|привет|вітаю|коллега|колега|уважаем|шановн|господин|пане?|друг)\W*$/iu.test(before) ||
+      (/^\s*[.!?…]*\s*$/u.test(after) && /[,—–-]\s*$/u.test(before));
+  };
+
+  function scrub(text: string, field: string, record: string, log: PiiLog, recToks?: Set<string>): string {
+    if (!text) return text;
+    const spans: Span[] = [];
+    const ctx = (idx: number, len: number) => text.slice(Math.max(0, idx - 45), idx + len + 45).replace(/\s+/g, ' ');
+    const left = (kind: string, token: string, idx: number, reason: string) =>
+      log.leftovers.push({ record, field, kind, token, context: ctx(idx, token.length), reason });
+
+    // contacts
+    for (const m of text.matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.contactPlaceholder, kind: 'email', token: m[0] });
+    for (const m of text.matchAll(/(?:instagram|facebook|t\.me|vk\.com|ok\.ru|tiktok)\S*/gi)) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.contactPlaceholder, kind: 'profile_link', token: m[0] });
+    for (const m of text.matchAll(/(?<![\w])@[\p{L}\p{N}_.-]+/gu)) {
+      if (!own.includes(norm(m[0]).replace(/[.\-]+$/, ''))) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'handle', token: m[0] });
+    }
+    // phones with separators
+    for (const m of text.matchAll(/(?<![\d])(?:\+?\d{1,3}[\s\-.()]*)?(?:\(?\d{2,4}\)?[\s\-.]*){2,5}\d{2,4}(?![\d])/g)) {
+      const digits = m[0].replace(/\D/g, '');
+      if (digits.length < 7 || digits.length > 14) continue;
+      if (/^\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}$/.test(m[0].trim()) || /^\d{1,5}\s*[–-]\s*\d{1,5}$/.test(m[0].trim())) continue;
+      const strong = digits.length >= 9 || /^\+?(38)?0\d{2}/.test(m[0].trim());
+      if (strong) spans.push({ s: m.index!, e: m.index! + m[0].trim().length, rep: o.contactPlaceholder, kind: 'phone', token: m[0].trim() });
+      else left('phone?', m[0].trim(), m.index!, 'digits only: price / size / phone?');
+    }
+    // private names from the local rules (anywhere, or only as a form of address)
+    const words = [...text.matchAll(WORD)];
+    for (const w of words) {
+      const hit = privateHit(norm(w[0]));
+      if (hit && (!hit.onlyAddress || isAddress(text, w.index!, w[0].length) || isSentenceStart(text, w.index!))) spans.push({ s: w.index!, e: w.index! + w[0].length, rep: o.namePlaceholder, kind: 'private_name', token: w[0] });
+    }
+    // name candidates: runs of consecutive candidate words separated by one space
+    for (let i = 0; i < words.length; i++) {
+      const isPubOrKnown = (k: number) => isKnownNonPrivate(norm(words[k][0]));
+      const cand = (k: number) => isCandidate(words[k][0]);
+      // a pair may mix an unknown word with a public/known one ("Александр Иванов"): extend over known capitalized words
+      const capWord = (k: number) => /^\p{Lu}\p{Ll}{2,}/u.test(words[k][0]);
+      if (!cand(i) && !(capWord(i) && isPublicToken(norm(words[i][0])) && i + 1 < words.length && cand(i + 1) && text.slice(words[i].index! + words[i][0].length, words[i + 1].index!) === ' ')) continue;
+      let j = i;
+      while (j + 1 < words.length && (cand(j + 1) || (capWord(j + 1) && isPublicToken(norm(words[j + 1][0])))) && text.slice(words[j].index! + words[j][0].length, words[j + 1].index!) === ' ') j++;
+      const token = text.slice(words[i].index!, words[j].index! + words[j][0].length);
+      const allPublic = Array.from({ length: j - i + 1 }, (_, k) => isPubOrKnown(i + k)).every(Boolean);
+      if (j > i) {
+        if (!allPublic) spans.push({ s: words[i].index!, e: words[j].index! + words[j][0].length, rep: o.namePlaceholder, kind: 'name_pair', token });
+      } else if (isAddress(text, words[i].index!, token.length) && !isKnownNonPrivate(norm(token))) {
+        spans.push({ s: words[i].index!, e: words[i].index! + token.length, rep: o.namePlaceholder, kind: 'name_single_address', token });
+      } else if (field !== 'terms' && isSentenceStart(text, words[i].index!) && !isKnownNonPrivate(norm(token))) {
+        // a rare capitalized word that merely OPENS a sentence: Latin = variety / breeder (keep); a given name or a
+        // surname-like word = a person (redact); an ordinary word (stem seen in lower case) = keep; otherwise ask the owner
+        const n = norm(token);
+        if (/^[A-Za-z-]+$/.test(token)) { /* keep */ }
+        else if (isGivenName(n) || isSurnameLike(n)) spans.push({ s: words[i].index!, e: words[i].index! + token.length, rep: o.namePlaceholder, kind: 'name_single_start', token });
+        else if (isOrdinaryOpener(n)) { /* keep */ }
+        else log.keptOpeners.push({ record, field, kind: 'name_single_start', token, context: ctx(words[i].index!, token.length), reason: 'rare capitalized opener kept as an ordinary word' });
+      }
+      i = j;
+    }
+    // initials
+    const nameSpans = spans.filter((x) => x.kind.startsWith('name') || x.kind === 'private_name');
+    for (const m of text.matchAll(/(?<![\p{L}])\p{Lu}\.\s?\p{Lu}\.(?:\s?\p{Lu}\p{Ll}{2,})?|(?<![\p{L}])\p{Lu}\p{Ll}{2,}\s\p{Lu}\.(?:\s?\p{Lu}\.)?/gu)) {
+      const surname = m[0].match(/\p{Lu}\p{Ll}{2,}/u)?.[0];
+      const s = m.index!, e = s + m[0].length;
+      if (surname && isKnownNonPrivate(norm(surname))) continue; // author / public expert / brand: keep
+      const adjacent = nameSpans.some((x) => x.s <= e + 3 && x.e >= s - 3);
+      if (surname || adjacent) spans.push({ s, e, rep: o.namePlaceholder, kind: 'initials', token: m[0] });
+      else left('initials', m[0], s, 'initials without a name next to them');
+    }
+    // nicknames with digits / underscores: product/variety codes unless address position or after "@"
+    for (const m of text.matchAll(/(?<![\p{L}\d])\p{L}{3,}[_.-]?\d{2,}(?![\p{L}\d])|(?<![\p{L}\d])\p{L}{2,}_\p{L}{2,}(?![\p{L}\d])/gu)) {
+      const n = norm(m[0]).replace(/[^\p{L}\p{N}]/gu, '');
+      if (o.protect.has(norm(m[0])) || o.protect.has(n) || /^(sms|vsl|gisela|colt|early|gf|mm|kg|cm)/i.test(n)) continue;
+      if (text[m.index! - 1] === '@' || isAddress(text, m.index!, m[0].length)) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'nickname', token: m[0] });
+    }
+    if (!spans.length) return text;
+
+    // resolve overlaps (longer first), then apply from the end
+    spans.sort((a, b) => a.s - b.s || (b.e - b.s) - (a.e - a.s));
+    const keep: Span[] = [];
+    for (const sp of spans) if (!keep.length || sp.s >= keep[keep.length - 1].e) keep.push(sp);
+    let out = text;
+    for (const sp of [...keep].reverse()) {
+      out = out.slice(0, sp.s) + sp.rep + out.slice(sp.e);
+      log.redacted[sp.kind] = (log.redacted[sp.kind] ?? 0) + 1;
+      for (const w of sp.token.matchAll(WORD)) {
+        const n = norm(w[0]);
+        if (isKnownNonPrivate(n) && sp.kind !== 'private_name') continue; // public / vocabulary words are never "the name"
+        if (sp.kind === 'name_pair' || sp.kind === 'private_name') log.redactedTokens.add(n); // the oracle checks real names only
+        if (n.length >= 4 && ['name_pair', 'name_single_address', 'name_single_start', 'private_name', 'nickname'].includes(sp.kind)) recToks?.add(n);
+      }
+      if (sp.kind === 'name_pair') {
+        const k = norm(sp.token);
+        const e = log.pairRecords.get(k) ?? { records: new Set<string>(), first: { record, field, kind: 'name_pair', token: sp.token, context: ctx(sp.s, sp.e - sp.s), reason: 'redacted pair that recurs: public expert?' } };
+        e.records.add(record); log.pairRecords.set(k, e);
+      }
+    }
+    return out;
+  }
+  // Once a name is identified in a record, its other occurrences in the SAME record (any field, any case, with an
+  // inflection of up to 3 letters) are redacted too.
+  function propagate(text: string, toks: ReadonlySet<string>, log: PiiLog, kind = 'propagated'): string {
+    if (!text || !toks.size) return text;
+    const list = [...toks];
+    // test every hyphen-separated part of a word on its own ("<имя>-слово" must not hide the name)
+    return text.replace(WORD, (w) =>
+      w.split('-').map((part) => {
+        const n = norm(part);
+        if (n.length < 4) return part;
+        const hit = list.some((t) => n === t || (n.startsWith(t) && n.length - t.length <= 3));
+        if (!hit) return part;
+        log.redacted[kind] = (log.redacted[kind] ?? 0) + 1;
+        return o.namePlaceholder;
+      }).join('-'));
+  }
+  return { scrub, propagate, isKnownNonPrivate, isPublicToken };
+}
