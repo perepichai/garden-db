@@ -1,0 +1,20 @@
+name: repo-guard
+
+# Same check as the local pre-commit hook, enforced on the server so that a skipped or missing hook cannot let
+# data or secrets into the public repository. Only GitHub-owned actions are used.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Block forbidden files and secrets (all tracked files)
+        run: node scripts/check-forbidden.mjs --all
