@@ -43,6 +43,19 @@ data/<source_id>/  (raw files, GITIGNORED)           sources/<source_id>.config.
 | `web/` | Angular app (not started) |
 | `data/` | raw files, prepared output, embeddings cache, backups: **never committed** |
 
+## Contribution workflow (no direct pushes to `main`)
+
+`main` is protected by a GitHub ruleset: no deletion, no force push, a pull request is required (0 approvals), the status check
+`guard` must pass, and nobody can bypass it. For every change:
+
+1. Create a branch: `feat/…`, `fix/…` or `chore/…`.
+2. Commit (the pre-commit hook runs the guard), run `node scripts/check-forbidden.mjs --all`, push the branch.
+3. Open a PR (`gh pr create`, or use the compare link GitHub prints) with a short summary: what changed, migrations, how it was tested.
+4. The owner reviews and **squash-merges** in GitHub. The assistant never merges, never pushes to `main`, never edits the ruleset.
+
+Database migrations are applied to the live database only **after** the PR containing them is merged (backup first, dry-run
+first), unless the owner says otherwise. Workflows may use only GitHub-owned actions (`actions/*`). The `repo-guard` workflow
+runs the same check as the pre-commit hook on every push and pull request, so a skipped hook cannot let data or secrets in.
 ## Setup
 
 Requirements: Git, Node.js LTS (22+), and free accounts for Supabase, Google AI Studio and GitHub. Docker is **not** needed.

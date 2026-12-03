@@ -155,6 +155,9 @@ File names are in English. Column headers are Russian, exactly as exported from 
 3. Stages 2–6 in order; after each — a short report and what I should check.
 4. Do not publish anything or enable public access without my confirmation.
 5. Stage 7 — only after I confirm the quality of Stage 6.
+6. **Git workflow (owner decision, 2026-12-03): no direct pushes to `main`.** `main` is protected by a GitHub ruleset (no deletion, no force push, pull request required with 0 approvals, required status check `guard`, empty bypass list). For every change: (1) create a branch (`feat/…`, `fix/…`, `chore/…`); (2) commit, run `node scripts/check-forbidden.mjs --all` locally, push the branch; (3) open a PR (`gh pr create`, or give the owner the compare link) whose description is a short summary: what changed, which migrations, how it was tested; (4) STOP. The owner reviews and squash-merges in GitHub. Claude never merges a PR, never pushes to `main`, never changes the ruleset.
+7. **Database migrations** are applied to the live DB only AFTER the owner has merged the PR that contains them, unless the owner explicitly says otherwise in a message. Take a backup before applying; dry-run first.
+8. Only GitHub-owned actions (`actions/*`) may be used in workflows; `permissions` are read-only unless a job needs more.
 
 ## Design notes (security review; record only — apply when building `search`/`ask`/UI)
 
