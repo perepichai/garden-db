@@ -34,6 +34,8 @@ export const notNameStems = [
   'ариан', 'фертард', 'риту', 'рит', 'пуми', 'грэйс', 'weiroot', 'ирен', 'irena', 'целест', 'роял', 'ройял', 'тиог', 'рокет',
   'джаент', 'sunburst', 'premier', 'премьер', 'lorenz', 'фольфер', 'німб', 'нимб', 'флэмин', 'фьюри', 'solaxe', 'фриз',
   'сигнум', 'weigi',
+  // owner decision on the leftovers: varieties / products / rootstocks
+  'black', 'gold', 'top', 'hit', 'diva', 'sir', 'табел', 'эдабриз', 'edabriz',
 ];
 
 // Common Russian / Ukrainian given names (a generic dictionary). A capitalized word equal to one of these (up to a
@@ -54,3 +56,6 @@ export const givenNames = [
   'полина', 'раиса', 'светлана', 'світлана', 'софия', 'софія', 'татьяна', 'тетяна', 'ульяна', 'юлия', 'юлія', 'юстина', 'хлоя',
   'яна', 'ярослава',
 ];
+
+// Abbreviations written like initials but NOT persons ("М. В." = магалебская вишня). Letters only, lower case.
+export const knownInitials = ['мв'];

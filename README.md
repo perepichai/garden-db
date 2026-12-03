@@ -98,7 +98,7 @@ not in git by design).
    `npx supabase link --project-ref <new-ref>`.
 2. `npx supabase db push --remote --yes` applies all migrations.
 3. Restore `data/<source_id>/` (raw files + `prepared/embeddings-cache.jsonl` if you have it).
-4. `npm run source:prepare -- <id>`, then `npm run source:import -- <id>`, then `npm run source:embed -- <id>`
+4. `npm run source:prepare -- <id>` (needs `data/<id>/pii-rules.json`), then `npm run source:import -- <id>`, then `npm run source:embed -- <id>`
    (with the cache present this makes **no API calls**; without it, the free daily quota may need two days).
 5. Re-apply owner decisions that are not derivable from raw files (hidden records, `permission_status`, notes, settings,
    edited summaries) from the latest backup (below). A restore script is not written yet; the backup files are plain JSONL.
@@ -175,6 +175,21 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   middle of text for askers whose handle does not reveal them, single-word nicknames, and names inside other
   commenters' thread context. Because public snippets of replies are summaries and full texts are not exposed, the
   exposure is small, but it is not zero: it must be stated on the «Про проєкт» page together with the takedown process.
+- **Data minimization (Phase A).** The database stores only the scrubbed text. `text_original` is NOT stored (the raw text
+  lives only in the local `data/` files; `content_hash` is computed at prepare time). `speaker` (a free-text name) was
+  replaced by `speaker_roles` (roles only: author, nursery_channel, nursery_staff, garden_owner, guest, other, unknown;
+  never a name or a region). `context` (thread context, other commenters' words) is INTERNAL ONLY: not readable by anon, not
+  in the full-text vector, never in the embedding input. `terms` is not readable by anon.
+- **Personal-data rules** (`scripts/lib/pii.ts`, run by the import adapter, so every re-import keeps them): name pairs,
+  vocative single words, sentence openers that are given names or surname-like, initials, nicknames in address position,
+  phone numbers of 9+ digits, e-mails, profile links and foreign @handles are replaced by «[користувач]» / «[контакти]»;
+  a name found in a record is removed from the rest of that record, and surnames found in pairs are removed everywhere.
+  Never redacted: the channel author and cited public experts, varieties/rootstocks/products, places and brands, and the
+  records named in the explicit config rule `recommendedSellers` (sellers the author recommends publicly; their
+  contacts are still redacted). The lists of public and private names are in the LOCAL file
+  `data/<source_id>/pii-rules.json` (never committed: **back it up together with `data/`**). An independent scanner
+  (`npm run` → `node scripts/pii-scan.ts <id> --rules`) and an oracle (every removed surname must be absent from every
+  text column; the owner may add the reviewer's own list to `data/<id>/pii-oracle.txt`) verify the result.
 - **Tags have provenance.** `varieties` / `rootstocks` come from the source sheet; `varieties_derived` /
   `rootstocks_derived` are derived from the text (exact whole-token match through applied synonym groups) and can be
   recomputed or dropped. Search filters and facets use both.

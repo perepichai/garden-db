@@ -162,6 +162,12 @@ export default {
     // Openings that look like "Name Surname" but are NOT a person (restore after auditing names-review.csv):
     // Owner audit of names-review.csv: these two are NOT persons (a slogan, a garden's name).
     keepOpenings: ['Героям Слава', 'Александровский Сад'] as string[],
+    // EXPLICIT rule, not a silent exception: records where the author names sellers / suppliers publicly as recommendations.
+    // Names stay as written there; e-mails, phones, profile links and @handles are still redacted. (Owner decision.)
+    recommendedSellers: [
+      { type: 'answer', no: '739', why: 'cuttings sellers the author recommends by name' },
+      { type: 'answer', no: '362', why: 'where to buy Промалин: suppliers the author names' },
+    ] as { type: string; no: string; why: string }[],
     // Record-specific redactions (patterns only: real names must never be written into this committed file).
     // Applied to question / text_original / text_clean / key_facts / context of the matching record.
     redactions: [

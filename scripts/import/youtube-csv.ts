@@ -7,7 +7,7 @@ import {
   type ColumnCheck, type Row,
 } from '../lib/common.ts';
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
-import { givenNames, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
+import { givenNames, knownInitials, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
 import { buildPii, newPiiLog, type PiiRules } from '../lib/pii.ts';
 
 type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
@@ -414,24 +414,26 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   for (const h of config.anonymize.ownHandles) for (const w of h.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 3) protectForPii.add(w);
   const pii = buildPii({
     texts: docs.flatMap((d) => [d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]),
-    protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, ownHandles: [...config.anonymize.ownHandles],
+    protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, knownInitials, ownHandles: [...config.anonymize.ownHandles],
     rules: piiRules, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
   });
   const piiLog = newPiiLog();
+  const sellerRecords = new Set<string>(config.anonymize.recommendedSellers.map((r) => (r.type === 'transcript' ? 't' : 'a') + r.no));
   for (const d of docs) {
     const rec = d.doc_type[0] + d.legacy_no;
+    const keepNames = sellerRecords.has(rec);
     const recToks = new Set<string>();
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v) d[f] = pii.scrub(v, f, rec, piiLog, recToks);
+      if (v) d[f] = pii.scrub(v, f, rec, piiLog, recToks, keepNames);
     }
-    d.terms = d.terms.map((t) => pii.scrub(t, 'terms', rec, piiLog, recToks));
+    d.terms = d.terms.map((t) => pii.scrub(t, 'terms', rec, piiLog, recToks, keepNames));
     // the same name elsewhere in the SAME record (other field, other case, inflected) goes too
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v) d[f] = pii.propagate(v, recToks, piiLog);
+      if (v && !keepNames) d[f] = pii.propagate(v, recToks, piiLog);
     }
-    d.terms = d.terms.map((t) => pii.propagate(t, recToks, piiLog)).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.terms = d.terms.map((t) => (keepNames ? t : pii.propagate(t, recToks, piiLog))).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
@@ -439,6 +441,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // (e.g. a surname that appears alone elsewhere). Public / vocabulary tokens are already excluded from this set.
   const globalNames = new Set([...piiLog.redactedTokens].filter((t) => t.length >= 4));
   for (const d of docs) {
+    if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // explicit rule: recommended sellers stay as written
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
       if (v) d[f] = pii.propagate(v, globalNames, piiLog, 'propagated_global');
@@ -451,7 +454,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   const seenLeft = new Set<string>();
   const piiLeftovers = piiLog.leftovers.filter((l) => { const k = l.record + '|' + l.kind + '|' + l.token; if (seenLeft.has(k)) return false; seenLeft.add(k); return true; });
   for (const e of piiLog.pairRecords.values()) {
-    if (e.records.size >= 2) piiLeftovers.push({ ...e.first, reason: 'redacted pair seen in ' + e.records.size + ' records: public expert? (add to publicTokens to keep)' });
+    if (e.records.size >= 2 && !(piiRules.privatePairs ?? []).map((p) => p.toLowerCase().replace(/ё/g, 'е')).includes(e.first.token.toLowerCase().replace(/ё/g, 'е'))) piiLeftovers.push({ ...e.first, reason: 'redacted pair seen in ' + e.records.size + ' records: public expert? (add to publicTokens to keep)' });
   }
   // oracle: every token the rules removed (plus the owner's own list, if any) must be gone from every output field
   const oraclePath = join(dataDir, 'pii-oracle.txt');
@@ -466,6 +469,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     const words = new Set(
       [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean)
         .flatMap((s) => (s as string).toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}]+/u)));
+    if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // exempt by the explicit sellers rule
     for (const t of oracleTokens) if (words.has(t)) { oracleRemaining++; oracleDocs.add(d.doc_type[0] + d.legacy_no); oracleList.push({ record: d.doc_type[0] + d.legacy_no, token: t }); }
   }
 
@@ -636,9 +640,10 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,
     oracle: { tokens_checked: oracleTokens.size, occurrences_still_present: oracleRemaining, records: oracleDocs.size, remaining: oracleList },
     speaker_roles_unknown_values: [...unknownSpeakers],
+    recommended_seller_records: [...sellerRecords],
     private_rules_loaded: piiRules.privateNames.length, public_tokens_loaded: piiRules.publicTokens.length,
   };
-  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners };
+  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners, piiTokens: [...piiLog.redactedTokens, ...piiRules.publicTokens, ...piiRules.privateNames.map((p) => p.stem)], piiOracle: [...oracleTokens] };
 }
 
 /** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */

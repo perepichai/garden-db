@@ -35,9 +35,10 @@ const active = docs.filter((d) => !d.is_hidden);
 
 // What is embedded: replies = question + answer (+ thread context); fragments = fragment text.
 // Commenter text is used only internally for the vector, never shown publicly.
+// Embedding input (owner decision, Phase A3): the summary line + the scrubbed text (+ the scrubbed question for
+// replies). NEVER the thread context: it is internal-only and holds other commenters' words.
 const inputText = (d: any): string =>
-  (d.doc_type === 'transcript' ? d.text_clean : [d.question, d.text_clean, d.context].filter(Boolean).join('\n'))
-    .slice(0, cfg.maxInputChars);
+  [d.key_facts, d.doc_type === 'transcript' ? null : d.question, d.text_clean].filter(Boolean).join('\n').slice(0, cfg.maxInputChars);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const inputHash = (d: any) => sha([cfg.model, cfg.version, cfg.dimensions, inputText(d)].join('\u0001'));
 

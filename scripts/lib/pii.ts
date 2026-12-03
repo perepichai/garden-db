@@ -17,6 +17,9 @@ const WORD = /\p{L}[\p{L}'’]*(?:-\p{L}[\p{L}'’]*)*/gu;
 
 export interface PiiRules {
   publicTokens: string[];
+  publicPairs?: string[]; // exact pairs to keep ("сен сей")
+  publicInitials?: string[]; // letters only, lower case ("ав")
+  privatePairs?: string[]; // pairs the owner confirmed as private (redacted; not flagged as "public expert?")
   privateNames: { stem: string; onlyAddress?: boolean }[];
 }
 export interface PiiOptions {
@@ -26,6 +29,7 @@ export interface PiiOptions {
   orgStems: string[];
   notNameStems: string[];
   givenNames: string[];
+  knownInitials: string[];
   ownHandles: string[];
   rules: PiiRules;
   namePlaceholder: string;
@@ -58,6 +62,10 @@ export function buildPii(o: PiiOptions) {
   // "ordinary word": shares a stem with a lower-case word elsewhere in the corpus (relaxed test for sentence openers)
   const isOrdinaryOpener = (n: string) => (lowerFreq.get(n) ?? 0) >= 1 || (n.length >= 6 && (prefixFreq.get(n.slice(0, 5)) ?? 0) >= 1);
   const isSentenceStart = (t: string, idx: number) => idx <= 2 || /(^|[.!?…\n]\s*["«(]?)$/u.test(t.slice(Math.max(0, idx - 24), idx));
+  const pubPairs = new Set((o.rules.publicPairs ?? []).map(norm));
+  const pubInitials = new Set([...(o.rules.publicInitials ?? []), ...o.knownInitials].map(norm));
+  const isPatronymic = (n: string) => /(?:ович|евич|ьевич|овна|евна|ьевна|ична)(?:а|у|ем|е|ы|и)?$/.test(n);
+  const isSurname = (n: string) => n.length >= 4 && !isGivenName(n) && !isPatronymic(n);
   const publicTok = o.rules.publicTokens.map(norm);
   const isPublicToken = (n: string) => publicTok.some((p) => n === p || (n.startsWith(p) && n.length - p.length <= (p.length <= 4 ? 2 : 3)));
   const isCommonWord = (w: string) => {
@@ -82,7 +90,7 @@ export function buildPii(o: PiiOptions) {
       (/^\s*[.!?…]*\s*$/u.test(after) && /[,—–-]\s*$/u.test(before));
   };
 
-  function scrub(text: string, field: string, record: string, log: PiiLog, recToks?: Set<string>): string {
+  function scrub(text: string, field: string, record: string, log: PiiLog, recToks?: Set<string>, keepNames = false): string {
     if (!text) return text;
     const spans: Span[] = [];
     const ctx = (idx: number, len: number) => text.slice(Math.max(0, idx - 45), idx + len + 45).replace(/\s+/g, ' ');
@@ -100,9 +108,8 @@ export function buildPii(o: PiiOptions) {
       const digits = m[0].replace(/\D/g, '');
       if (digits.length < 7 || digits.length > 14) continue;
       if (/^\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}$/.test(m[0].trim()) || /^\d{1,5}\s*[–-]\s*\d{1,5}$/.test(m[0].trim())) continue;
-      const strong = digits.length >= 9 || /^\+?(38)?0\d{2}/.test(m[0].trim());
-      if (strong) spans.push({ s: m.index!, e: m.index! + m[0].trim().length, rep: o.contactPlaceholder, kind: 'phone', token: m[0].trim() });
-      else left('phone?', m[0].trim(), m.index!, 'digits only: price / size / phone?');
+      // owner rule: fewer than 9 digits is NEVER a phone (dates, ranges, prices, sizes)
+      if (digits.length >= 9) spans.push({ s: m.index!, e: m.index! + m[0].trim().length, rep: o.contactPlaceholder, kind: 'phone', token: m[0].trim() });
     }
     // private names from the local rules (anywhere, or only as a form of address)
     const words = [...text.matchAll(WORD)];
@@ -122,7 +129,7 @@ export function buildPii(o: PiiOptions) {
       const token = text.slice(words[i].index!, words[j].index! + words[j][0].length);
       const allPublic = Array.from({ length: j - i + 1 }, (_, k) => isPubOrKnown(i + k)).every(Boolean);
       if (j > i) {
-        if (!allPublic) spans.push({ s: words[i].index!, e: words[j].index! + words[j][0].length, rep: o.namePlaceholder, kind: 'name_pair', token });
+        if (!allPublic && !pubPairs.has(norm(token))) spans.push({ s: words[i].index!, e: words[j].index! + words[j][0].length, rep: o.namePlaceholder, kind: 'name_pair', token });
       } else if (isAddress(text, words[i].index!, token.length) && !isKnownNonPrivate(norm(token))) {
         spans.push({ s: words[i].index!, e: words[i].index! + token.length, rep: o.namePlaceholder, kind: 'name_single_address', token });
       } else if (field !== 'terms' && isSentenceStart(text, words[i].index!) && !isKnownNonPrivate(norm(token))) {
@@ -142,6 +149,7 @@ export function buildPii(o: PiiOptions) {
       const surname = m[0].match(/\p{Lu}\p{Ll}{2,}/u)?.[0];
       const s = m.index!, e = s + m[0].length;
       if (surname && isKnownNonPrivate(norm(surname))) continue; // author / public expert / brand: keep
+      if (!surname && pubInitials.has(norm(m[0]).replace(/[^\p{L}]/gu, ''))) continue; // the author's initials / an abbreviation: keep
       const adjacent = nameSpans.some((x) => x.s <= e + 3 && x.e >= s - 3);
       if (surname || adjacent) spans.push({ s, e, rep: o.namePlaceholder, kind: 'initials', token: m[0] });
       else left('initials', m[0], s, 'initials without a name next to them');
@@ -151,6 +159,12 @@ export function buildPii(o: PiiOptions) {
       const n = norm(m[0]).replace(/[^\p{L}\p{N}]/gu, '');
       if (o.protect.has(norm(m[0])) || o.protect.has(n) || /^(sms|vsl|gisela|colt|early|gf|mm|kg|cm)/i.test(n)) continue;
       if (text[m.index! - 1] === '@' || isAddress(text, m.index!, m[0].length)) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'nickname', token: m[0] });
+    }
+    if (keepNames) { // explicit config rule (author-recommended sellers): names stay, contacts/phones/handles are still removed
+      const NAME_KINDS = ['name_pair', 'name_single_address', 'name_single_start', 'private_name', 'nickname', 'initials'];
+      const before = spans.length;
+      for (let k = spans.length - 1; k >= 0; k--) if (NAME_KINDS.includes(spans[k].kind)) spans.splice(k, 1);
+      if (before !== spans.length) log.redacted['kept_by_recommended_seller_rule'] = (log.redacted['kept_by_recommended_seller_rule'] ?? 0) + (before - spans.length);
     }
     if (!spans.length) return text;
 
@@ -165,7 +179,7 @@ export function buildPii(o: PiiOptions) {
       for (const w of sp.token.matchAll(WORD)) {
         const n = norm(w[0]);
         if (isKnownNonPrivate(n) && sp.kind !== 'private_name') continue; // public / vocabulary words are never "the name"
-        if (sp.kind === 'name_pair' || sp.kind === 'private_name') log.redactedTokens.add(n); // the oracle checks real names only
+        if (sp.kind === 'private_name' || (sp.kind === 'name_pair' && isSurname(n))) log.redactedTokens.add(n); // corpus-wide + oracle: SURNAMES / private names only
         if (n.length >= 4 && ['name_pair', 'name_single_address', 'name_single_start', 'private_name', 'nickname'].includes(sp.kind)) recToks?.add(n);
       }
       if (sp.kind === 'name_pair') {
