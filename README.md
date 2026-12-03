@@ -158,7 +158,17 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
 - **Search is a `SECURITY DEFINER` function** (`public.search_documents`): it returns metadata plus a short snippet,
   never commenters' questions, with hidden material filtered. **For replies the snippet is the summary line**
   (`key_facts`, `snippet_kind = summary`, to be labelled «коротко» in the UI): it almost never names anyone and is not
-  the author's verbatim text. For transcript fragments (speakers are the channel's author/staff) it is an excerpt. The Supabase advisor
+  the author's verbatim text. **Since B1 this holds for transcript fragments too**: the snippet of EVERY document is a fixed
+  prefix of its summary line (`snippet_kind` is always `summary`), identical whatever the query is; only the highlighting
+  depends on the query. (Before B1, 24 rare-word queries reconstructed 86.9 % of a fragment's text that is not in the
+  summary; now 0.0 %, re-tested after every later change with `attack-window`.) Public errors are generic («request took
+  too long» / «invalid request»); `query_embedding` and `result_limit` are parsed inside the function and bad values are
+  ignored/clamped (B4). All definer functions run with `search_path = ''` (B5). Anonymous column grants are minimal (B2):
+  no `text_clean`, `key_facts`, `context`, vectors, `source_doc_id`, `is_hidden`, `synonyms`, `settings`; visibility is decided
+  by definer helpers in the non-exposed schema `private`. Hidden source/video hides its documents and their dispute links;
+  disputes are `draft` until the owner sets `publication_status = 'published'` (B3, all 26 start as draft). Trigram typo
+  matching runs only for query words without an exact match, at most 3 (B6/B6b): 12-word questions now take about 0.35 s
+  (before: HTTP 500 at the 3 s limit). The Supabase advisor
   warns about public definer functions (0028/0029): **accepted by design**, because it is the only way to offer search
   without exposing full texts.
 - **`options` of the search function is ignored for the public.** It used to be overridable by anyone (snippet length,
