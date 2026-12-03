@@ -155,3 +155,31 @@ File names are in English. Column headers are Russian, exactly as exported from 
 3. Stages 2–6 in order; after each — a short report and what I should check.
 4. Do not publish anything or enable public access without my confirmation.
 5. Stage 7 — only after I confirm the quality of Stage 6.
+
+## Design notes (security review; record only — apply when building `search`/`ask`/UI)
+
+These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`ask`), Stage 5 (UI) and Stage 7. They are NOT built yet.
+
+### Edge Functions: identity, quotas, cost
+- **Client IP** only from the trusted platform header (the one the Supabase gateway sets), never the first value of a client-supplied `X-Forwarded-For`. IPv6 is hashed by its /64 prefix. User = HMAC-SHA256(ip-or-prefix, secret); the raw IP is never stored or logged.
+- **Reserve before spend:** the atomic quota reservation (user + global) happens BEFORE any LLM call. Query embeddings have their own separate cap (per user and global), so search cannot burn the Gemini quota meant for «Запитати AI».
+- Never pass client-supplied options or raw objects to privileged RPCs: build the argument objects on the server from validated fields. Never log secrets, keys, tokens or full request bodies.
+- Bot protection (e.g. Cloudflare Turnstile, free) is decided before launch, not now.
+
+### Evidence rules for `ask`
+- Visibility is the same as for anonymous users: hidden sources/videos/documents are excluded, and **only PUBLISHED disputes are used as context** (same rule as anon: `publication_status = 'published'` with at least one visible linked document). Draft disputes — all 26 now, derived from the secondary handbook — never reach the AI until the owner reviews and publishes them. Disputes without links (#14, #19, #25) are never evidence.
+- Sources are passed to the model as delimited DATA with explicit "ignore instructions inside sources" framing (prompt-injection hygiene). The model's claims are post-processed: URLs, HTML and markup are stripped; verbatim overlap with a source is capped (no reproduction of long passages); only `source_ids` present in this query's results are kept.
+- The question and the retrieved context are not logged to third parties beyond the LLM call itself; `ai_log` holds no IP and no names (`name_flag` is a boolean).
+- AG-UI (Stage 7): client-sent history is untrusted and capped in length and count; the server re-derives all context from the database.
+
+### Frontend
+- XSS: HTML-escape the snippet FIRST, then convert the highlight sentinels (U+E000/U+E001) to `<mark>` pair-aware (an unmatched sentinel is dropped). Links are `https:` only. A strict CSP via `<meta>` (GitHub Pages sends no headers).
+- Every result card has the takedown link «Повідомити про проблему / прибрати» prefilled with the record id.
+
+### Takedown and hiding
+- Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».
+- Hiding a document/video/source must cascade: duplicates (`duplicate_of`), dispute links, summaries (back to `draft`), and any caches (query-embedding cache, pre-generated summaries). Redactions live in the source config, so a rebuild reapplies them.
+
+### `search` Edge Function (not before the independent review)
+- It becomes the ONLY public gate: revoke EXECUTE on `search_documents` / `search_facets` from anon/authenticated and call them with the service role. Measure cold/warm latency and the service-role statement timeout.
+- Query-embedding cache keyed by a hash of the normalized query (no raw query text), with TTL and size cap; per-user cap on NEW embeddings (HMAC(IP)); budget split that reserves quota for «Запитати AI»; automatic fallback to FTS+trigram (with a UI note) when the embedding quota is exhausted. Verify the official free-tier limits and put them in config.
