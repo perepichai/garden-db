@@ -15,11 +15,11 @@ interface SourceView {
 }
 
 /** `2026-11-17...` -> `17.11.2026`. */
-export function collectedLabel(d: string | null): string {
+export const collectedLabel = (d: string | null): string => {
   if (!d) return '';
   const [y, m, day] = d.slice(0, 10).split('-');
   return `${day}.${m}.${y}`;
-}
+};
 
 @Component({
   selector: 'gdb-about-page',
@@ -44,12 +44,10 @@ export class AboutPage {
   });
 }
 
-function toView(s: SourceRow): SourceView {
-  return {
-    id: s.id,
-    name: s.name,
-    href: safeHttpsUrl(s.url),
-    attribution: s.attribution_text,
-    collected: collectedLabel(s.collected_at),
-  };
-}
+const toView = (s: SourceRow): SourceView => ({
+  id: s.id,
+  name: s.name,
+  href: safeHttpsUrl(s.url),
+  attribution: s.attribution_text,
+  collected: collectedLabel(s.collected_at),
+});

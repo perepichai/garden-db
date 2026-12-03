@@ -30,17 +30,15 @@ const hit: SearchRow = {
 };
 const facet: FacetRow = { facet: 'crop', value: 'peach', label: 'Персик', n: 3 };
 
-function fakeApi(
+const fakeApi = (
   over: Partial<Record<'search' | 'facets' | 'crops', () => Observable<unknown>>> = {},
-) {
-  return {
-    search: vi.fn(over.search ?? (() => of([hit]))),
-    facets: vi.fn(over.facets ?? (() => of([facet]))),
-    crops: vi.fn(over.crops ?? (() => of([{ slug: 'peach', label_uk: 'Персик' }]))),
-  };
-}
+) => ({
+  search: vi.fn(over.search ?? (() => of([hit]))),
+  facets: vi.fn(over.facets ?? (() => of([facet]))),
+  crops: vi.fn(over.crops ?? (() => of([{ slug: 'peach', label_uk: 'Персик' }]))),
+});
 
-async function open(url: string, api: ReturnType<typeof fakeApi>) {
+const open = async (url: string, api: ReturnType<typeof fakeApi>) => {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([{ path: '', component: SearchPage }]),
@@ -51,7 +49,7 @@ async function open(url: string, api: ReturnType<typeof fakeApi>) {
   await harness.navigateByUrl(url, SearchPage);
   await harness.fixture.whenStable();
   return harness;
-}
+};
 
 describe('SearchPage', () => {
   beforeEach(() => TestBed.resetTestingModule());

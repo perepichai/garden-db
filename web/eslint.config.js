@@ -15,6 +15,10 @@ module.exports = defineConfig([
     ],
     processor: angular.processInlineTemplates,
     rules: {
+      // Project style: arrow functions only, expression bodies where the body is a single return.
+      'func-style': ['error', 'expression'],
+      'prefer-arrow-callback': 'error',
+      'arrow-body-style': ['error', 'as-needed'],
       '@angular-eslint/directive-selector': [
         'error',
         {

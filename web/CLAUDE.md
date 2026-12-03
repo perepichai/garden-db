@@ -57,3 +57,8 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 - Use the `providedIn: 'root'` option for singleton services
 - Prefer the `@Service` decorator over `@Injectable({providedIn: 'root'})` for new singleton services (Angular v22+)
 - Use the `inject()` function instead of constructor injection
+
+## Code style (owner decision)
+
+- Arrow functions only: no `function` declarations (`func-style: expression`, `prefer-arrow-callback`, `arrow-body-style: as-needed` are enforced by ESLint; `ng lint --fix` fixes bodies).
+- No automated axe run and no end-to-end tests (owner decision); accessibility is covered by the contrast test and review.

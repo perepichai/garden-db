@@ -11,7 +11,7 @@ const STOP = '\uE001';
  * The result is rendered with Angular interpolation (auto-escaped), never as HTML, so snippet text cannot inject markup.
  * Unmatched or stray sentinels are dropped.
  */
-export function toSegments(snippet: string): Segment[] {
+export const toSegments = (snippet: string): Segment[] => {
   const out: Segment[] = [];
   let mark = false;
   let buf = '';
@@ -32,10 +32,10 @@ export function toSegments(snippet: string): Segment[] {
   }
   flush();
   return out;
-}
+};
 
 /** Only https links are ever followed. */
-export function safeHttpsUrl(url: string | null | undefined): string | null {
+export const safeHttpsUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
   try {
     const u = new URL(url);
@@ -43,4 +43,4 @@ export function safeHttpsUrl(url: string | null | undefined): string | null {
   } catch {
     return null;
   }
-}
+};

@@ -16,7 +16,7 @@ const source = {
   collected_at: '2026-11-17',
 };
 
-async function open(url: string, sources: () => ReturnType<Api['sources']>) {
+const open = async (url: string, sources: () => ReturnType<Api['sources']>) => {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([{ path: 'about', component: AboutPage }]),
@@ -27,7 +27,7 @@ async function open(url: string, sources: () => ReturnType<Api['sources']>) {
   await harness.navigateByUrl(url, AboutPage);
   await harness.fixture.whenStable();
   return harness.routeNativeElement as HTMLElement;
-}
+};
 
 describe('AboutPage', () => {
   beforeEach(() => TestBed.resetTestingModule());
