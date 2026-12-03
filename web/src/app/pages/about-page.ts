@@ -24,7 +24,6 @@ export const collectedLabel = (d: string | null): string => {
 @Component({
   selector: 'gdb-about-page',
   templateUrl: './about-page.html',
-  styleUrl: './about-page.scss',
 })
 export class AboutPage {
   private readonly api = inject(Api);

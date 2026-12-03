@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /** WCAG AA (4.5:1 for normal text) for every text/background pair of the design tokens, in light and dark mode. */
-const css = readFileSync('src/styles.scss', 'utf8');
+const css = readFileSync('src/styles.css', 'utf8');
 
 const tokens = (block: string): Record<string, string> => {
   const out: Record<string, string> = {};
@@ -11,7 +11,7 @@ const tokens = (block: string): Record<string, string> => {
 };
 
 const light = tokens(css.slice(0, css.indexOf('@media')));
-const dark = { ...light, ...tokens(css.slice(css.indexOf('@media'), css.indexOf('* {'))) };
+const dark = { ...light, ...tokens(css.slice(css.indexOf('@media'), css.indexOf('@theme'))) };
 
 const luminance = (hex: string): number => {
   const [r, g, b] = [1, 3, 5].map((i) => {

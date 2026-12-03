@@ -34,7 +34,7 @@ describe('AboutPage', () => {
 
   it('renders the sources from the table with link, attribution and collection date', async () => {
     const el = await open('/about', () => of([source]));
-    expect(el.querySelector('.source-list h3 a')?.getAttribute('href')).toBe(
+    expect(el.querySelector('[data-testid="sources"] h3 a')?.getAttribute('href')).toBe(
       'https://www.youtube.com/@x',
     );
     expect(el.textContent).toContain('Неофіційна добірка');

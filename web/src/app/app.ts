@@ -6,103 +6,45 @@ import { appConfig } from './core/config';
   selector: 'gdb-root',
   imports: [RouterOutlet, RouterLink, RouterLinkActive],
   template: `
-    <a class="skip-link" href="#main">До основного змісту</a>
-    <header class="site-header">
-      <div class="container bar">
-        <a class="brand" routerLink="/">{{ name }}</a>
-        <nav aria-label="Основна навігація">
-          <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }"
+    <a
+      class="absolute -top-12 left-2 z-10 rounded-md bg-accent px-3 py-2 text-accent-contrast focus:top-2"
+      href="#main"
+      >До основного змісту</a
+    >
+    <header class="border-b border-line bg-surface">
+      <div
+        class="mx-auto flex min-h-14 w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-4"
+      >
+        <a class="text-lg font-bold text-ink no-underline" routerLink="/">{{ name }}</a>
+        <nav class="flex gap-4" aria-label="Основна навігація">
+          <a
+            class="border-b-2 border-transparent px-0.5 py-1.5 text-muted no-underline hover:border-accent hover:text-ink"
+            routerLink="/"
+            routerLinkActive="border-accent! text-ink!"
+            [routerLinkActiveOptions]="{ exact: true }"
             >Пошук</a
           >
-          <a routerLink="/about" routerLinkActive="active">Про проєкт</a>
+          <a
+            class="border-b-2 border-transparent px-0.5 py-1.5 text-muted no-underline hover:border-accent hover:text-ink"
+            routerLink="/about"
+            routerLinkActive="border-accent! text-ink!"
+            >Про проєкт</a
+          >
         </nav>
       </div>
     </header>
-    <main id="main" class="container" tabindex="-1">
+    <main
+      id="main"
+      class="mx-auto min-h-[60vh] w-full max-w-6xl px-4 pt-5 pb-10 focus:outline-none"
+      tabindex="-1"
+    >
       <router-outlet />
     </main>
-    <footer class="site-footer">
-      <div class="container">
+    <footer class="border-t border-line py-4 text-sm text-muted">
+      <div class="mx-auto w-full max-w-6xl px-4">
         Неофіційний агрегатор. Не агрономічна порада. Завжди перевіряйте оригінали за посиланнями.
       </div>
     </footer>
-  `,
-  styles: `
-    .container {
-      width: min(100%, 72rem);
-      margin-inline: auto;
-      padding-inline: 16px;
-    }
-
-    .skip-link {
-      position: absolute;
-      left: 8px;
-      top: -48px;
-      background: var(--accent);
-      color: var(--accent-contrast);
-      padding: 8px 12px;
-      border-radius: 6px;
-      z-index: 10;
-
-      &:focus {
-        top: 8px;
-      }
-    }
-
-    .site-header {
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-
-      .bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        min-height: 56px;
-        flex-wrap: wrap;
-      }
-
-      .brand {
-        font-weight: 700;
-        font-size: 1.15rem;
-        color: var(--text);
-        text-decoration: none;
-      }
-
-      nav {
-        display: flex;
-        gap: 16px;
-      }
-
-      nav a {
-        color: var(--muted);
-        text-decoration: none;
-        padding: 6px 2px;
-        border-bottom: 2px solid transparent;
-      }
-
-      nav a.active,
-      nav a:hover {
-        color: var(--text);
-        border-bottom-color: var(--accent);
-      }
-    }
-
-    main {
-      padding-block: 20px 40px;
-      min-height: 60vh;
-
-      &:focus {
-        outline: none;
-      }
-    }
-
-    .site-footer {
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.875rem;
-      padding-block: 16px;
-    }
   `,
 })
 export class App {

@@ -68,20 +68,22 @@ describe('SearchPage', () => {
     const h = await open('/?q=кербовка', api);
     const el = h.routeNativeElement as HTMLElement;
     expect(api.search).toHaveBeenCalledWith({ q: 'кербовка', filters: {} }, 20);
-    expect(el.querySelectorAll('.card')).toHaveLength(1);
-    expect(el.querySelector('.tag-short')?.textContent).toContain('коротко');
+    expect(el.querySelectorAll('[data-testid="card"]')).toHaveLength(1);
+    expect(el.querySelector('[data-testid="snippet"] span')?.textContent).toContain('коротко');
     expect(el.querySelector('mark')?.textContent).toBe('ПЕРСИКЕ');
-    expect(el.querySelector<HTMLAnchorElement>('.card footer a[target]')?.href).toBe(
+    expect(el.querySelector<HTMLAnchorElement>('[data-testid="original-link"]')?.href).toBe(
       'https://www.youtube.com/watch?v=abc',
     );
-    expect(el.querySelector('.report')?.getAttribute('href')).toContain('report=382');
+    expect(el.querySelector('[data-testid="report-link"]')?.getAttribute('href')).toContain(
+      'report=382',
+    );
   });
 
   it('renders markup in a snippet as text, never as HTML', async () => {
     const h = await open('/?q=x', fakeApi());
     const el = h.routeNativeElement as HTMLElement;
-    expect(el.querySelector('.snippet b')).toBeNull();
-    expect(el.querySelector('.snippet')?.textContent).toContain('<b>x</b>');
+    expect(el.querySelector('[data-testid="snippet"] b')).toBeNull();
+    expect(el.querySelector('[data-testid="snippet"]')?.textContent).toContain('<b>x</b>');
   });
 
   it('passes URL filters to the API and marks active facets', async () => {
@@ -89,7 +91,7 @@ describe('SearchPage', () => {
     const h = await open('/?q=x&crop=peach', api);
     expect(api.search).toHaveBeenCalledWith({ q: 'x', filters: { crop: ['peach'] } }, 20);
     const box = (h.routeNativeElement as HTMLElement).querySelector<HTMLInputElement>(
-      '.facets input[type=checkbox]',
+      '[data-testid="facets"] input[type=checkbox]',
     );
     expect(box?.checked).toBe(true);
   });

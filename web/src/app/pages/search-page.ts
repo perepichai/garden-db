@@ -12,7 +12,6 @@ import { FACET_PARAMS, FacetRow, SearchState } from '../core/search.model';
   selector: 'gdb-search-page',
   imports: [RouterLink, FormField],
   templateUrl: './search-page.html',
-  styleUrl: './search-page.scss',
 })
 export class SearchPage {
   private readonly api = inject(Api);

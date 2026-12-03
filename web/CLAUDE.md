@@ -62,3 +62,4 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 
 - Arrow functions only: no `function` declarations (`func-style: expression`, `prefer-arrow-callback`, `arrow-body-style: as-needed` are enforced by ESLint; `ng lint --fix` fixes bodies).
 - No automated axe run and no end-to-end tests (owner decision); accessibility is covered by the contrast test and review.
+- Styling: Tailwind CSS v4 utilities in templates (no SCSS, no tailwind.config.js). Tokens live in `src/styles.css`; tests find elements by `data-testid`, not by styling classes.

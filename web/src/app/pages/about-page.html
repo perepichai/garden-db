@@ -1,4 +1,4 @@
-<article class="prose">
+<article class="max-w-3xl">
   <h1>Про проєкт</h1>
 
   <p>
@@ -11,11 +11,11 @@
   @if (sources.error()) {
     <p class="notice notice-error" role="alert">База тимчасово недоступна, спробуйте пізніше.</p>
   } @else if (sources.isLoading()) {
-    <p class="status">Завантажую список джерел…</p>
+    <p class="text-sm text-muted">Завантажую список джерел…</p>
   } @else {
-    <ul class="source-list">
+    <ul class="list-none p-0" data-testid="sources">
       @for (s of sourceViews(); track s.id) {
-        <li>
+        <li class="mb-2 rounded-card border border-line bg-surface px-4 py-1">
           <h3>
             @if (s.href) {
               <a [href]="s.href" target="_blank" rel="noopener noreferrer">{{ s.name }} ↗</a>
@@ -27,7 +27,7 @@
             <p>{{ s.attribution }}</p>
           }
           @if (s.collected) {
-            <p class="meta">Матеріали зібрано: {{ s.collected }}</p>
+            <p class="text-sm text-muted">Матеріали зібрано: {{ s.collected }}</p>
           }
         </li>
       }
@@ -35,7 +35,7 @@
   }
 
   <h2>Важливо знати</h2>
-  <ul>
+  <ul class="list-disc pl-5">
     <li>
       <strong>Це не агрономічна порада.</strong> Це досвід окремих садівників у конкретних умовах; у
       вашому саду результат може бути іншим.

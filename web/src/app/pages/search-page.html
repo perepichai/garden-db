@@ -1,9 +1,10 @@
-<section class="search-box" aria-labelledby="search-title">
-  <h1 id="search-title" class="visually-hidden">Пошук по базі знань</h1>
-  <form class="search-form" role="search" (submit)="onSubmit($event)">
-    <label for="q" class="visually-hidden">Що шукаємо?</label>
+<section aria-labelledby="search-title">
+  <h1 id="search-title" class="sr-only">Пошук по базі знань</h1>
+  <form class="flex gap-2" role="search" (submit)="onSubmit($event)">
+    <label for="q" class="sr-only">Що шукаємо?</label>
     <input
       id="q"
+      class="min-w-0 flex-1 rounded-card border border-line bg-surface px-3.5 py-3 text-ink"
       type="search"
       autocomplete="off"
       enterkeyhint="search"
@@ -13,49 +14,63 @@
     <button type="submit" class="btn btn-primary">Шукати</button>
   </form>
   @if (searchForm.q().invalid()) {
-    <p class="notice notice-error" role="alert">{{ searchForm.q().errors()[0].message }}</p>
+    <p class="notice notice-error mt-2" role="alert">{{ searchForm.q().errors()[0].message }}</p>
   }
-  <p class="hint">
+  <p class="mt-2 text-sm text-muted">
     Пошук і сторінки — без обмежень. Матеріали — мовою оригіналу (переважно російською).
   </p>
 </section>
 
 @if (unavailable()) {
-  <div class="notice notice-error" role="alert">
+  <div class="notice notice-error mt-4" role="alert">
     <p>База тимчасово недоступна, спробуйте пізніше.</p>
-    <button type="button" class="btn" (click)="retry()">Спробувати ще раз</button>
+    <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
   </div>
 } @else if (!hasQuery()) {
-  <section class="home" aria-label="Приклади">
+  <section aria-label="Приклади">
     <h2>З чого почати</h2>
-    <ul class="chips" aria-label="Приклади запитів">
+    <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Приклади запитів">
       @for (e of examples; track e) {
         <li>
-          <a class="chip" routerLink="/" [queryParams]="{ q: e }">{{ e }}</a>
+          <a
+            class="inline-block rounded-full border border-line bg-surface px-3.5 py-2 text-ink no-underline hover:border-accent"
+            routerLink="/"
+            [queryParams]="{ q: e }"
+            >{{ e }}</a
+          >
         </li>
       }
     </ul>
     @if (crops.hasValue()) {
       <h2>Культури</h2>
-      <ul class="chips" aria-label="Культури">
+      <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Культури">
         @for (c of crops.value(); track c.slug) {
           <li>
-            <a class="chip" routerLink="/" [queryParams]="cropQuery(c.label_uk, c.slug)">{{
-              c.label_uk
-            }}</a>
+            <a
+              class="inline-block rounded-full border border-line bg-surface px-3.5 py-2 text-ink no-underline hover:border-accent"
+              routerLink="/"
+              [queryParams]="cropQuery(c.label_uk, c.slug)"
+              >{{ c.label_uk }}</a
+            >
           </li>
         }
       </ul>
     }
   </section>
 } @else {
-  <div class="layout">
-    <aside class="facets" aria-label="Фільтри">
+  <div class="mt-4 grid gap-4 md:grid-cols-[17rem_1fr] md:items-start">
+    <aside
+      class="rounded-card border border-line bg-surface px-3.5 py-2"
+      aria-label="Фільтри"
+      data-testid="facets"
+    >
       <details [open]="activeCount() > 0">
-        <summary>
+        <summary class="cursor-pointer py-2 font-semibold">
           Фільтри
           @if (activeCount() > 0) {
-            <span class="badge">{{ activeCount() }}</span>
+            <span class="ml-1.5 rounded-full bg-accent px-2 text-xs text-accent-contrast">{{
+              activeCount()
+            }}</span>
           }
         </summary>
         @if (activeCount() > 0) {
@@ -64,15 +79,22 @@
           </button>
         }
         @for (g of facetGroups(); track g.key) {
-          <fieldset>
-            <legend>{{ facetTitles[g.key].title }}</legend>
-            <ul class="facet-list">
+          <fieldset class="mt-2 border-0 border-t border-line pt-2">
+            <legend class="p-0 text-sm font-semibold text-muted">
+              {{ facetTitles[g.key].title }}
+            </legend>
+            <ul class="my-1 list-none p-0">
               @for (f of g.items; track f.value) {
                 <li>
-                  <label>
-                    <input type="checkbox" [checked]="f.checked" (change)="toggle(f)" />
-                    <span>{{ f.label }}</span>
-                    <span class="count">{{ f.n }}</span>
+                  <label class="flex cursor-pointer items-center gap-2 py-1">
+                    <input
+                      type="checkbox"
+                      class="size-[18px] accent-accent"
+                      [checked]="f.checked"
+                      (change)="toggle(f)"
+                    />
+                    <span class="flex-1 [overflow-wrap:anywhere]">{{ f.label }}</span>
+                    <span class="text-sm text-muted">{{ f.n }}</span>
                   </label>
                 </li>
               }
@@ -82,20 +104,24 @@
       </details>
     </aside>
 
-    <section class="results" aria-live="polite" [attr.aria-busy]="results.isLoading()">
+    <section aria-live="polite" [attr.aria-busy]="results.isLoading()">
       @boundary {
         @if (results.isLoading() && cards().length === 0) {
-          <p class="status">Шукаю в базі…</p>
+          <p class="text-sm text-muted">Шукаю в базі…</p>
         } @else if (cards().length === 0) {
-          <p class="status">Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.</p>
+          <p class="text-sm text-muted">
+            Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.
+          </p>
         } @else {
-          <p class="status">Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}</p>
-          <ol class="cards">
+          <p class="text-sm text-muted">
+            Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}
+          </p>
+          <ol class="my-3 grid list-none gap-3 p-0">
             @for (c of cards(); track c.id) {
-              <li class="card">
-                <header>
-                  <span class="source">{{ c.source }}</span>
-                  <span class="meta"
+              <li class="rounded-card border border-line bg-surface px-4 py-3.5" data-testid="card">
+                <header class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm text-muted">
+                  <span class="font-semibold">{{ c.source }}</span>
+                  <span
                     >{{ c.kind }}
                     @if (c.date) {
                       · {{ c.date }}
@@ -106,40 +132,51 @@
                   <h3>
                     {{ c.title }}
                     @if (c.time) {
-                      <span class="time"> · {{ c.time }}</span>
+                      <span class="font-normal text-muted"> · {{ c.time }}</span>
                     }
                   </h3>
                 }
-                <p class="snippet">
+                <p class="my-2 [overflow-wrap:anywhere]" data-testid="snippet">
                   @if (c.isSummary) {
-                    <span class="tag-short">коротко</span>
+                    <span
+                      class="mr-1.5 inline-block rounded-sm border border-accent px-1.5 text-xs font-bold tracking-wide text-accent uppercase"
+                      >коротко</span
+                    >
                   }
                   @for (s of c.segments; track $index) {
                     @if (s.mark) {
-                      <mark>{{ s.text }}</mark>
+                      <mark class="rounded-sm bg-mark px-0.5 text-inherit">{{ s.text }}</mark>
                     } @else {
                       {{ s.text }}
                     }
                   }
                 </p>
                 @if (c.tags.length) {
-                  <ul class="tags" aria-label="Згадані сорти та підщепи">
+                  <ul
+                    class="my-1.5 flex list-none flex-wrap gap-1.5 p-0 text-xs"
+                    aria-label="Згадані сорти та підщепи"
+                  >
                     @for (t of c.tags; track t) {
-                      <li>{{ t }}</li>
+                      <li class="rounded-sm border border-line bg-bg px-1.5">{{ t }}</li>
                     }
                   </ul>
                 }
-                <footer>
+                <footer class="flex flex-wrap gap-x-4.5 gap-y-1.5 text-[0.9rem]">
                   @if (c.href) {
-                    <a [href]="c.href" target="_blank" rel="noopener noreferrer"
+                    <a
+                      [href]="c.href"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="original-link"
                       >Оригінал на YouTube ↗</a
                     >
                   }
                   <a
-                    class="report"
+                    class="text-sm text-muted"
                     routerLink="/about"
                     [queryParams]="{ report: c.id }"
                     fragment="contact"
+                    data-testid="report-link"
                     >Повідомити про проблему / прибрати</a
                   >
                 </footer>
@@ -160,7 +197,7 @@
       } @error {
         <div class="notice notice-error" role="alert">
           <p>Не вдалося показати результати.</p>
-          <button type="button" class="btn" (click)="$reset()">Спробувати ще раз</button>
+          <button type="button" class="btn mt-2" (click)="$reset()">Спробувати ще раз</button>
         </div>
       }
     </section>
