@@ -3,8 +3,8 @@ export interface Segment {
   mark: boolean;
 }
 
-const START = '';
-const STOP = '';
+const START = '\uE000';
+const STOP = '\uE001';
 
 /**
  * Turns a snippet with the server's private-use highlight sentinels into plain text segments.

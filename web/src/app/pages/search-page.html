@@ -2,11 +2,22 @@
   <h1 id="search-title" class="visually-hidden">Пошук по базі знань</h1>
   <form class="search-form" role="search" (submit)="submit($event, box.value)">
     <label for="q" class="visually-hidden">Що шукаємо?</label>
-    <input #box id="q" name="q" type="search" maxlength="500" autocomplete="off" enterkeyhint="search"
-           placeholder="Наприклад: кербовка коли, запилювач для Фолфера" [value]="state().q" />
+    <input
+      #box
+      id="q"
+      name="q"
+      type="search"
+      maxlength="500"
+      autocomplete="off"
+      enterkeyhint="search"
+      placeholder="Наприклад: кербовка коли, запилювач для Фолфера"
+      [value]="state().q"
+    />
     <button type="submit" class="btn btn-primary">Шукати</button>
   </form>
-  <p class="hint">Пошук і сторінки — без обмежень. Матеріали — мовою оригіналу (переважно російською).</p>
+  <p class="hint">
+    Пошук і сторінки — без обмежень. Матеріали — мовою оригіналу (переважно російською).
+  </p>
 </section>
 
 @if (unavailable()) {
@@ -19,14 +30,20 @@
     <h2>З чого почати</h2>
     <ul class="chips" aria-label="Приклади запитів">
       @for (e of examples; track e) {
-        <li><a class="chip" routerLink="/" [queryParams]="{ q: e }">{{ e }}</a></li>
+        <li>
+          <a class="chip" routerLink="/" [queryParams]="{ q: e }">{{ e }}</a>
+        </li>
       }
     </ul>
     @if (crops.hasValue()) {
       <h2>Культури</h2>
       <ul class="chips" aria-label="Культури">
         @for (c of crops.value(); track c.slug) {
-          <li><a class="chip" routerLink="/" [queryParams]="cropQuery(c.label_uk, c.slug)">{{ c.label_uk }}</a></li>
+          <li>
+            <a class="chip" routerLink="/" [queryParams]="cropQuery(c.label_uk, c.slug)">{{
+              c.label_uk
+            }}</a>
+          </li>
         }
       </ul>
     }
@@ -35,9 +52,16 @@
   <div class="layout">
     <aside class="facets" aria-label="Фільтри">
       <details [open]="activeCount() > 0">
-        <summary>Фільтри @if (activeCount() > 0) { <span class="badge">{{ activeCount() }}</span> }</summary>
+        <summary>
+          Фільтри
+          @if (activeCount() > 0) {
+            <span class="badge">{{ activeCount() }}</span>
+          }
+        </summary>
         @if (activeCount() > 0) {
-          <button type="button" class="btn btn-link" (click)="clearFilters()">Скинути фільтри</button>
+          <button type="button" class="btn btn-link" (click)="clearFilters()">
+            Скинути фільтри
+          </button>
         }
         @for (g of facetGroups(); track g.key) {
           <fieldset>
@@ -46,7 +70,11 @@
               @for (f of g.items; track f.value) {
                 <li>
                   <label>
-                    <input type="checkbox" [checked]="selected(g.key, f.value)" (change)="toggle(f)" />
+                    <input
+                      type="checkbox"
+                      [checked]="selected(g.key, f.value)"
+                      (change)="toggle(f)"
+                    />
                     <span>{{ f.label }}</span>
                     <span class="count">{{ f.n }}</span>
                   </label>
@@ -70,34 +98,69 @@
             <li class="card">
               <header>
                 <span class="source">{{ r.source_name }}</span>
-                <span class="meta">{{ typeLabel(r.doc_type) }}@if (r.doc_date) { · {{ dateLabel(r.doc_date, r.date_approx) }} }</span>
+                <span class="meta"
+                  >{{ typeLabel(r.doc_type) }}
+                  @if (r.doc_date) {
+                    · {{ dateLabel(r.doc_date, r.date_approx) }}
+                  }
+                </span>
               </header>
               @if (r.media_title) {
-                <h3>{{ r.media_title }}@if (r.timestamp_start !== null) { <span class="time"> · {{ clock(r.timestamp_start) }}</span> }</h3>
+                <h3>
+                  {{ r.media_title }}
+                  @if (r.timestamp_start !== null) {
+                    <span class="time"> · {{ clock(r.timestamp_start) }}</span>
+                  }
+                </h3>
               }
               <p class="snippet">
-                @if (r.snippet_kind === 'summary') { <span class="tag-short">коротко</span> }
+                @if (r.snippet_kind === 'summary') {
+                  <span class="tag-short">коротко</span>
+                }
                 @for (s of segments(r.snippet); track $index) {
-                  @if (s.mark) { <mark>{{ s.text }}</mark> } @else { {{ s.text }} }
+                  @if (s.mark) {
+                    <mark>{{ s.text }}</mark>
+                  } @else {
+                    {{ s.text }}
+                  }
                 }
               </p>
               @if (r.varieties.length || r.rootstocks.length) {
                 <ul class="tags" aria-label="Згадані сорти та підщепи">
-                  @for (v of r.varieties; track v) { <li>{{ v }}</li> }
-                  @for (v of r.rootstocks; track v) { <li>{{ v }}</li> }
+                  @for (v of r.varieties; track v) {
+                    <li>{{ v }}</li>
+                  }
+                  @for (v of r.rootstocks; track v) {
+                    <li>{{ v }}</li>
+                  }
                 </ul>
               }
               <footer>
                 @if (link(r.url); as href) {
-                  <a [href]="href" target="_blank" rel="noopener noreferrer">Оригінал на YouTube ↗</a>
+                  <a [href]="href" target="_blank" rel="noopener noreferrer"
+                    >Оригінал на YouTube ↗</a
+                  >
                 }
-                <a class="report" routerLink="/about" [queryParams]="{ report: r.id }" fragment="contact">Повідомити про проблему / прибрати</a>
+                <a
+                  class="report"
+                  routerLink="/about"
+                  [queryParams]="{ report: r.id }"
+                  fragment="contact"
+                  >Повідомити про проблему / прибрати</a
+                >
               </footer>
             </li>
           }
         </ol>
         @if (canLoadMore()) {
-          <button type="button" class="btn" (click)="moreResults()" [disabled]="results.isLoading()">Показати більше</button>
+          <button
+            type="button"
+            class="btn"
+            (click)="moreResults()"
+            [disabled]="results.isLoading()"
+          >
+            Показати більше
+          </button>
         }
       }
     </section>

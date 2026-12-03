@@ -7,7 +7,15 @@ import { safeHttpsUrl, toSegments } from '../core/highlight';
 import { FACET_PARAMS, FacetKey, FacetRow, SearchRow, SearchState } from '../core/models';
 
 const FACET_ORDER: FacetKey[] = ['source', 'crop', 'doc_type', 'category', 'variety', 'rootstock'];
-const VALUE = /^[^\u0000-\u001f<>"]{1,80}$/;
+/** A filter value from the URL: 1-80 characters, no control characters, no markup-significant characters. */
+function isValidValue(v: string): boolean {
+  if (v.length < 1 || v.length > 80) return false;
+  for (const ch of v) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 32 || ch === '<' || ch === '>' || ch === '"') return false;
+  }
+  return true;
+}
 
 @Component({
   selector: 'gdb-search-page',
@@ -34,7 +42,7 @@ export class SearchPage {
       const vals = raw
         .split(',')
         .map((s) => s.trim())
-        .filter((s) => VALUE.test(s))
+        .filter(isValidValue)
         .slice(0, 20);
       if (vals.length) filters[key] = vals;
     }
@@ -61,7 +69,9 @@ export class SearchPage {
     loader: ({ params, abortSignal }) => this.api.facets(params, abortSignal),
   });
 
-  protected readonly rows = computed<SearchRow[]>(() => (this.results.hasValue() ? this.results.value() : []));
+  protected readonly rows = computed<SearchRow[]>(() =>
+    this.results.hasValue() ? this.results.value() : [],
+  );
   protected readonly canLoadMore = computed(
     () => this.rows().length >= this.limit() && this.limit() < appConfig.maxPageSize,
   );

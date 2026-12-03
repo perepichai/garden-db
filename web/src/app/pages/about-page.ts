@@ -13,7 +13,9 @@ export class AboutPage {
   private readonly api = inject(Api);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
 
-  protected readonly sources = resource({ loader: ({ abortSignal }) => this.api.sources(abortSignal) });
+  protected readonly sources = resource({
+    loader: ({ abortSignal }) => this.api.sources(abortSignal),
+  });
   protected readonly contact = appConfig.takedownContact;
   protected readonly link = safeHttpsUrl;
 

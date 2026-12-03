@@ -55,7 +55,7 @@ data/<source_id>/  (raw files, GITIGNORED)           sources/<source_id>.config.
 
 Database migrations are applied to the live database only **after** the PR containing them is merged (backup first, dry-run
 first), unless the owner says otherwise. Workflows may use only GitHub-owned actions (`actions/*`). The `repo-guard` workflow
-runs the same check as the pre-commit hook on every push and pull request, so a skipped hook cannot let data or secrets in.
+runs the same check as the pre-commit hook on every push and pull request, so a skipped hook cannot let data or secrets in. The `web-ci` workflow runs lint, Prettier check, unit tests (Vitest) and the production build of `web/` on every push and pull request (`cd web && npm run check` locally).
 ## Setup
 
 Requirements: Git, Node.js LTS (22+), and free accounts for Supabase, Google AI Studio and GitHub. Docker is **not** needed.

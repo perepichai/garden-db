@@ -1,6 +1,14 @@
 import { Service } from '@angular/core';
 import { appConfig } from './config';
-import { CropRow, FACET_PARAMS, FacetKey, FacetRow, SearchRow, SearchState, SourceRow } from './models';
+import {
+  CropRow,
+  FACET_PARAMS,
+  FacetKey,
+  FacetRow,
+  SearchRow,
+  SearchState,
+  SourceRow,
+} from './models';
 
 /** Thrown for any network/timeout/server problem; the UI shows one friendly message. */
 export class DbUnavailableError extends Error {
@@ -50,7 +58,14 @@ export class Api {
   search(state: SearchState, limit: number, signal?: AbortSignal): Promise<SearchRow[]> {
     return this.request<SearchRow[]>(
       'rpc/search_documents',
-      { method: 'POST', body: JSON.stringify({ query_text: state.q, filters: this.filtersPayload(state), result_limit: limit }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          query_text: state.q,
+          filters: this.filtersPayload(state),
+          result_limit: limit,
+        }),
+      },
       signal,
     );
   }
@@ -58,13 +73,20 @@ export class Api {
   facets(state: SearchState, signal?: AbortSignal): Promise<FacetRow[]> {
     return this.request<FacetRow[]>(
       'rpc/search_facets',
-      { method: 'POST', body: JSON.stringify({ query_text: state.q, filters: this.filtersPayload(state) }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({ query_text: state.q, filters: this.filtersPayload(state) }),
+      },
       signal,
     );
   }
 
   crops(signal?: AbortSignal): Promise<CropRow[]> {
-    return this.request<CropRow[]>('crops?select=slug,label_uk&is_active=eq.true&order=sort_order', { method: 'GET' }, signal);
+    return this.request<CropRow[]>(
+      'crops?select=slug,label_uk&is_active=eq.true&order=sort_order',
+      { method: 'GET' },
+      signal,
+    );
   }
 
   sources(signal?: AbortSignal): Promise<SourceRow[]> {

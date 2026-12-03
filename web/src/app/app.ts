@@ -11,7 +11,9 @@ import { appConfig } from './core/config';
       <div class="container bar">
         <a class="brand" routerLink="/">{{ name }}</a>
         <nav aria-label="Основна навігація">
-          <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Пошук</a>
+          <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }"
+            >Пошук</a
+          >
           <a routerLink="/about" routerLinkActive="active">Про проєкт</a>
         </nav>
       </div>
