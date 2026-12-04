@@ -147,6 +147,106 @@ npm run backup -- --keep 12       # keep the last 12 backups (default 8)
 5. Owner approves, then import and embed. The source appears in search facets, citations and the "About" page
    automatically, because those read the `sources` table.
 6. Request permission from the rights holder before publishing; set `permission_status` accordingly.
+7. **Extend the search-quality eval** (see [Search quality eval](#search-quality-eval)) once the source is imported and embedded:
+   1. add 5-10 queries with graded expected records for the new source/crop to `eval/queries.json` (grade 2 = directly
+      answers, 1 = related), including at least 2 cross-source queries once more than one source exists;
+   2. re-run `npm run eval -- --compare eval/baseline-<previous date>.json` and save a new baseline with `--save`; check
+      that the existing queries did not regress;
+   3. for a NEW CROP, extend the variety/rootstock vocabulary and the synonyms first (`synonyms` table and the source
+      config), then re-run the eval: unknown variety spellings are the main cause of misses.
+
+## Search quality eval
+
+A fixed, graded eval set lives in `eval/queries.json`: 26 queries (10 Stage 6 queries, 5 typo tests, 11 mixed
+entity + topic queries) with 125 graded records. It stores only the query text, the stable `source_doc_id` and a grade
+(2 = directly answers, 1 = related/partial), never record text or names. Grades come from the summary lines, independent
+of the search results. Queries with fewer than 3 graded records are marked `small` (coarse metrics).
+
+```
+npm run eval                                   # run against the live DB (cached query vectors, no Gemini quota)
+npm run eval -- --compare eval/baseline-2026-12-04.json
+npm run eval -- --save --label "<what changed>"   # writes eval/baseline-<date>.json (ranked ids + metrics)
+```
+
+The script calls the public `search_documents` RPC exactly like the site does, twice: with the query vector
+(production) and text-only (FTS + trigram, the fallback when the embedding quota is exhausted). Query vectors are cached in
+`data/<source>/prepared/query-vectors-cache.json` (gitignored); only query texts missing from the cache are embedded
+(1 Gemini request each; `--cache-only` forbids that). Metrics: nDCG@5 (gain 2^grade-1), `rel@3` / `rel@5` (graded
+records in the top 3 / 5), MRR. Totals are macro averages. Only graded records count, so absolute numbers understate
+quality; use the set to **compare** configurations, never as an absolute score. Rule: a change is accepted only if the
+total improves and no single query regresses badly.
+
+**Baseline 2026-12-04** (current ranking: vector 1, FTS 1, trigram 0.5, entity 0; `eval/baseline-2026-12-04.json`):
+
+WITH query vectors (production):
+
+| set | nDCG@5 | rel@3 | rel@5 | MRR |
+|---|---|---|---|---|
+| total | 0.41 | 1.19 | 1.69 | 0.69 |
+| total excl small | 0.39 | 1.24 | 1.81 | 0.73 |
+| stage6 | 0.45 | 1.30 | 1.50 | 0.76 |
+| typo | 0.45 | 1.40 | 2.40 | 0.75 |
+| mixed | 0.36 | 1.00 | 1.54 | 0.61 |
+
+Text only (FTS + trigram fallback):
+
+| set | nDCG@5 | rel@3 | rel@5 | MRR |
+|---|---|---|---|---|
+| total | 0.25 | 0.69 | 1.15 | 0.50 |
+| total excl small | 0.24 | 0.81 | 1.24 | 0.56 |
+| stage6 | 0.35 | 0.70 | 1.50 | 0.61 |
+| typo | 0.23 | 1.20 | 1.40 | 0.53 |
+| mixed | 0.17 | 0.46 | 0.73 | 0.39 |
+
+Per query, with vectors (`*` = small set):
+
+| query | grp | graded | nDCG@5 | rel@3 | rel@5 | MRR |
+|---|---|---|---|---|---|---|
+| калій * | stage6 | 2 | 1.00 | 2 | 2 | 1.00 |
+| K2O * | stage6 | 2 | 0.83 | 1 | 1 | 1.00 |
+| саммит на всл-2 | stage6 | 6 | 0.48 | 1 | 1 | 1.00 |
+| чим обробити від вишневої мухи | stage6 | 6 | 0.61 | 3 | 4 | 1.00 |
+| заморозки під час цвітіння | stage6 | 6 | 0.56 | 2 | 2 | 1.00 |
+| запилювач для Фолфера | stage6 | 6 | 0.30 | 1 | 1 | 0.50 |
+| кербовка коли | stage6 | 5 | 0.19 | 1 | 1 | 0.33 |
+| розтріскування Lapins | stage6 | 4 | 0.17 | 0 | 1 | 0.25 |
+| схема посадки UFO | stage6 | 7 | 0.21 | 1 | 1 | 0.50 |
+| Rita S-алелі | stage6 | 6 | 0.14 | 1 | 1 | 1.00 |
+| самит | typo | 6 | 0.23 | 1 | 1 | 0.50 |
+| лапинз | typo | 6 | 0.39 | 1 | 2 | 1.00 |
+| кордиа | typo | 6 | 0.28 | 0 | 2 | 0.25 |
+| фолфир | typo | 6 | 0.53 | 2 | 3 | 1.00 |
+| гедельфенген | typo | 6 | 0.80 | 3 | 4 | 1.00 |
+| Kordia запилювач | mixed | 6 | 0.39 | 1 | 2 | 0.33 |
+| Summit розтріскування | mixed | 6 | 0.55 | 2 | 2 | 1.00 |
+| Lapins ВСЛ-2 | mixed | 3 | 0.00 | 0 | 0 | 0.17 |
+| гедельфинген опылитель | mixed | 6 | 0.42 | 1 | 2 | 1.00 |
+| персик курчавість | mixed | 3 | 0.65 | 1 | 2 | 1.00 |
+| кербовка Summit * | mixed | 2 | 0.14 | 1 | 1 | 0.33 |
+| UFO ВСЛ-2 схема * | mixed | 2 | 0.00 | 0 | 0 | 0.00 |
+| Regina запилювач | mixed | 4 | 0.77 | 2 | 3 | 1.00 |
+| Techlovan запилювач | mixed | 5 | 0.37 | 1 | 1 | 1.00 |
+| Lapins запилювач | mixed | 6 | 0.15 | 1 | 2 | 0.50 |
+| Kordia розтріскування * | mixed | 2 | 0.49 | 1 | 2 | 0.33 |
+
+### Known weak spots (ranking tuning DEFERRED until there are more sources)
+
+Owner decision (2026-12-04): search quality is good enough for now; tuning waits until the database has more
+sources/crops, because a one-source tuning would overfit. Known weak spots:
+
+- «розтріскування Lapins»: the entity name dominates the topic; the corpus has only general cracking records that mention
+  Lapins (no grade-2 record exists, nDCG@5 0.17). Entity + topic queries are the weakest group (mixed nDCG@5 0.36).
+- «K2O» / «калій»: not a tokenization or synonym bug (`k2o` stays one token and is in the potassium synonym group). The
+  corpus has only 2 records about potassium and no record contains the string "K2O"; the text-only fallback still ranks
+  a potassium record first.
+- Low-scoring queries to watch: «Lapins ВСЛ-2» (0.00), «UFO ВСЛ-2 схема» (0.00), «Rita S-алелі», «кербовка Summit»,
+  «Lapins запилювач».
+
+Three candidate fixes, all configurable settings (nothing hardcoded), to be evaluated on this set once more sources exist:
+(a) a "matches all query terms" tier in the FTS branch; (b) vector weight 0.6 (and 0.8 for comparison);
+(c) entity-aware ranking: when the query contains a known variety/rootstock, a soft boost on the derived tags and the
+remaining words ranked as the topic. Earlier single-query experiments (vector weight 0.4 and 0.6, entity weight 0.1 to
+0.3) gave only small or mixed effects, which is why the decision needs the full set.
 
 ## Resuming a paused Supabase project
 
@@ -242,6 +342,9 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   every non-zero weight demoted a good answer. After adding text-derived tags: weight 0.1 changes nothing on the
   Stage 6 list, and 0.3 and above still lose a baseline top-3 document («розтріскування Lapins»). Keep it off unless a
   future test shows zero regressions *and* a gain. Typos are handled by edit-distance expansion of synonyms instead.
+- **Ranking tuning deferred (2026-12-04).** Search quality is good enough for now; candidate fixes (all-terms FTS tier, vector
+  weight 0.6/0.8, entity-aware boost) wait until the database has more sources/crops. The graded eval set and the
+  baseline are the reference for that work (see Search quality eval).
 - **ВСЛ-2.2 is a separate rootstock** from ВСЛ-2 (the channel's own reply says so); never a spelling variant.
 - **Synonyms** mean the same thing under different spellings. Broader/narrower terms (class → member) are not synonyms; a
   `broader_term` relation may come later.
@@ -257,5 +360,6 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
 | `npm run source:embed -- <id> [--dry-run] [--embed-only] [--apply-only] [--allow-partial]` | embeddings |
 | `npm run source:synonyms -- <id>` | writes `synonym-candidates.csv` and `synonym-review.csv` |
 | `npm run backup [-- --keep N]` | logical backup to `data/backups/` |
+| `npm run eval [-- --compare <baseline.json>] [-- --save --label <text>]` | graded search-quality eval on `eval/queries.json` (live DB, cached query vectors) |
 | `npm run check:forbidden` | secrets/data scan (also runs as the pre-commit hook) |
 | `npx supabase db push --remote [--dry-run]` | apply migrations (always `--dry-run` first) |

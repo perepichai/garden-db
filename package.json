@@ -11,7 +11,8 @@
     "source:import": "node scripts/db-import.ts",
     "source:embed": "node --env-file=.env scripts/embed.ts",
     "backup": "node scripts/backup.ts",
-    "supabase": "supabase"
+    "supabase": "supabase",
+    "eval": "node --env-file=.env scripts/eval.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
