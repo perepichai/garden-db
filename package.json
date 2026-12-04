@@ -13,13 +13,14 @@
     "backup": "node scripts/backup.ts",
     "supabase": "supabase",
     "eval": "node --env-file=.env scripts/eval.ts",
-    "test:functions": "node --test supabase/functions/search/search.test.ts"
+    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "supabase": "^3.5.0"
   },
   "dependencies": {
-    "csv-parse": "^7.0.3"
+    "csv-parse": "^7.0.3",
+    "zod": "4.6.7"
   }
 }

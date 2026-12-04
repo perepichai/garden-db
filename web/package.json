@@ -10,7 +10,8 @@
     "lint": "ng lint",
     "format": "prettier --write \"src/**/*.{ts,html,scss}\"",
     "format:check": "prettier --check \"src/**/*.{ts,html,scss}\"",
-    "check": "npm run lint && npm run format:check && ng test --no-watch && ng build"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check": "npm run lint && npm run format:check && ng test --no-watch && ng build && npm run check:bundle"
   },
   "private": true,
   "packageManager": "npm@12.2.0",
@@ -25,7 +26,8 @@
     "postcss": "^8.5.34",
     "rxjs": "~7.8.0",
     "tailwindcss": "^4.3.5",
-    "tslib": "^2.3.0"
+    "tslib": "^2.3.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@angular/build": "^22.3.0",

@@ -202,6 +202,7 @@ UI wording (plain language for non-technical users):
 ### Sources in the UI
 - Every claim ends with a small violet **source chip** (document icon + «джерело» / «2 джерела» / «5 джерел», Ukrainian plurals via `Intl.PluralRules('uk')`). No bare numbers.
 - Tap → one page-level sheet «Звідки це» (bottom sheet on mobile, popover ≥ md) listing the claim's sources: media title, source name, date (≈), «Коротко:» + summary (original language), button «Дивитися з 12:34» / «Відкрити на YouTube».
+- An empty summary (`null` or `''`, i.e. an empty key_facts — the search SQL already returns `''`) is a VALID state: the source and the claims citing it are never dropped for it; the sheet then shows only the source line and the «Дивитися з…» link, without the «Коротко:» label. The summary text is the same cut as the search snippet (`truncateSummary()` mirrors the SQL `kf_prefix`; `catalogConfig.summaryChars` = `settings.search.snippet_chars`).
 - No per-card «Повідомити про проблему / прибрати» link (owner decision 2026-12-04). The takedown/correction contact lives on «Про проєкт» only (private channel, never public GitHub issues).
 
 ### Angular architecture (web/)
@@ -257,7 +258,7 @@ Two independent tracks. Frontend PRs work against fixtures (no AI keys, no quota
 | 1 | `feat/ui-catalog-schemas` | `supabase/functions/_shared/ui-catalog/`: schemas + placeholder fixtures + tests (in `functions-ci`); web path mapping + one web test importing them. zod 4: check the license, add the `functions-ci` install step, report bundle size before/after |
 | 2 | `feat/web-tokens-icons` | tokens `ai`, `src`, `note`, `scrim`; `.block-card`, `.src-chip`, `.note`, `.btn-ask`; sparkle icon (own SVG) |
 | 3 | `refactor/web-search-results` | extract `search-results` from `search-page` on the current gate API (rows, degraded note, 429, unavailable), no behavior change; remove the takedown link from cards; narrow `snippet_kind` |
-| 4 | `feat/web-ask-page` | `AnswerSource` + `FixtureAnswerSource`, signals store, `ask-page` at `#/`, `search-page` moved to `#/search` (unlinked), `ask-form`, quota hint, loading/error/limited states, `sessionStorage` restore |
+| 4 | `feat/web-ask-page` | `AnswerSource` + `FixtureAnswerSource` (dev-only: a `*.dev.ts` provider swapped in by the development `fileReplacements`; the production build gets no fixtures, checked by `npm run check:bundle` in web-ci), signals store, `ask-page` at `#/`, `search-page` moved to `#/search` (unlinked), `ask-form`, quota hint, loading/error/limited states, `sessionStorage` restore |
 | 5 | `feat/web-claims-sources` | `AnswerContext`, `claim`, `source-chip` (uk plurals), `sources-sheet` |
 | 6 | `feat/web-block-registry` | registry + `block-host` (`ngComponentOutlet`, lazy) + `answer`, `not_found`; registry↔schema test |
 | 7 | `feat/web-blocks-structured` | `comparison`, `variety_card`, `value_list`, `disputes` |
@@ -324,6 +325,20 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
 - XSS: HTML-escape the snippet FIRST, then convert the highlight sentinels (U+E000/U+E001) to `<mark>` pair-aware (an unmatched sentinel is dropped). Links are `https:` only. A strict CSP via `<meta>` (GitHub Pages sends no headers).
 - No per-card takedown link (owner decision 2026-12-04); the takedown contact lives on «Про проєкт» only (see below).
 - Model text is rendered only via interpolation (never `innerHTML`); links through `safeHttpsUrl`.
+
+### UI catalog follow-ups (from the PR 1 review, 2026-12-04)
+- **PR 9, first step:** verify that `npm:zod@4.6.7` imports from `supabase/functions/_shared` in Deno (`supabase functions serve` locally or a `deno check`). If it does not, report before continuing.
+- **PR 11, provider-compatible schema:** `modelOutputJsonSchema()` is NOT verified (it has `oneOf` / `const` / `pattern` / `$schema`, no `additionalProperties: false`, optional fields missing from `required`).
+  - check the CURRENT official docs of Gemini structured output and Groq (strict / JSON mode) for the supported JSON Schema keywords; do not rely on memory;
+  - add a separate provider-compatible export (flattened; no `oneOf` / `const` if unsupported; `additionalProperties: false`; all fields in `required`, nullable where optional);
+  - test it against both providers with one real call each, counted against the daily budget;
+  - the zod schema stays the source of truth: the model output is validated with zod after parsing.
+- **PR 11, free-text fields** (marked `TODO(PR 11)` in `ui-catalog/validate.ts`):
+  - `variety` and `value`: run through the synonyms vocabulary; unknown → dropped or shown as plain text without a fact;
+  - `subjects`, `context`, `topic`, `qualifier`: strip URLs/HTML, cap the length, run the name_flag check;
+  - `dispute_ids`: keep only PUBLISHED disputes visible to anon;
+  - nothing in these fields may carry an agronomic fact that is not backed by a claim with `source_ids`.
+- **PR 10/11:** the server builds `SourceRef.summary` with `truncateSummary()` — the same cut as the SQL `kf_prefix`, so «коротко» matches the search results (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it). An empty summary is sent as `null` or `''` and is valid. If `settings.search.snippet_chars` changes, change `catalogConfig.summaryChars` too.
 
 ### Takedown and hiding
 - Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».

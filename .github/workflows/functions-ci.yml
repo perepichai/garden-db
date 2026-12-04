@@ -1,7 +1,8 @@
 name: functions-ci
 
-# Unit tests of the Edge Function `search` (pure TypeScript, run under Node with built-in type stripping; no network,
-# no secrets, no dependencies to install). Only GitHub-owned actions are used; permissions are read-only.
+# Unit tests of the Edge Functions and their shared code (pure TypeScript, run under Node with built-in type stripping;
+# no network, no secrets). The UI catalog needs zod (root package.json); install scripts are skipped, so the Supabase
+# CLI binary is not downloaded. Only GitHub-owned actions are used; permissions are read-only.
 on:
   push:
   pull_request:
@@ -19,4 +20,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
       - run: npm run test:functions
