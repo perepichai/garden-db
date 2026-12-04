@@ -28,7 +28,10 @@
         </p>
         <ol class="my-3 grid list-none gap-3 p-0">
           @for (c of cards(); track c.id) {
-            <li class="rounded-card border border-line bg-surface px-4 py-3.5" data-testid="card">
+            <li
+              class="min-w-0 rounded-card border border-line bg-surface px-4 py-3.5 wrap-anywhere"
+              data-testid="card"
+            >
               <header class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm text-muted">
                 <span class="font-semibold">{{ c.source }}</span>
                 <span

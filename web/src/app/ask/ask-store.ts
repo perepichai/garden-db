@@ -7,7 +7,10 @@ import { ANSWER_SOURCE, AnswerEvent, ProgressStep } from './answer-source';
 
 export type AskState = 'idle' | 'loading' | 'done' | 'limited' | 'error';
 
-/** The last question + answer, kept for the tab's lifetime so a reload restores it without a new (quota) request. */
+/**
+ * The last question + answer (`response: null` after a transport failure: the question alone), kept for the tab's
+ * lifetime so a reload restores it without a new (quota) request.
+ */
 export const STORAGE_KEY = 'gdb.ask.last.v1';
 export const MAX_QUESTION_CHARS = catalogConfig.maxQuestionChars;
 
@@ -29,6 +32,8 @@ export class AskStore {
 
   readonly state = signal<AskState>('idle');
   readonly question = signal('');
+  /** Grows with every question sent, so the same text asked again is still a new request (fallback search). */
+  readonly attempt = signal(0);
   readonly response = signal<AskResponse | null>(null);
   /**
    * The latest quota state from the server; null until the first answer (no numbers are ever invented). After a
@@ -53,6 +58,7 @@ export class AskStore {
     if (!question || question.length > MAX_QUESTION_CHARS || this.state() === 'loading') return;
     this.sub?.unsubscribe();
     this.question.set(question);
+    this.attempt.update((n) => n + 1);
     this.response.set(null);
     this.step.set(null);
     this.state.set('loading');
@@ -90,9 +96,10 @@ export class AskStore {
     this.sub?.unsubscribe();
     this.step.set(null);
     this.state.set('error');
+    this.save(null);
   }
 
-  private save(r: AskResponse): void {
+  private save(r: AskResponse | null): void {
     try {
       sessionStorage.setItem(
         STORAGE_KEY,
@@ -112,6 +119,11 @@ export class AskStore {
       if (typeof saved !== 'object' || saved === null) return;
       const { question, response } = saved as { question?: unknown; response?: unknown };
       if (typeof question !== 'string' || !question || question.length > MAX_QUESTION_CHARS) return;
+      if (response === null) {
+        this.question.set(question);
+        this.state.set('error');
+        return;
+      }
       const r = parseAskResponse(response);
       if (!r || Date.parse(r.quota.resets_at) <= Date.now()) {
         sessionStorage.removeItem(STORAGE_KEY);
