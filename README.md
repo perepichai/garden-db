@@ -290,6 +290,13 @@ optional `ALLOWED_ORIGINS`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are i
 requests that differ only in a fake `X-Forwarded-For`; both must be counted for the SAME subject, and a request with a fake
 `cf-connecting-ip` must not change it. If the platform does not set the header, change `clientIpHeader` in the config.
 
+**Rollout 2026-12-04 (done)**: 3 migrations applied after a backup and dry run; secrets set; deployed with `--no-verify-jwt`. Smoke tests passed:
+search (fresh and cached vector), `400` on bad input, anon RPC `search_documents` / `gate_*` denied (`42501`), anon `crops` read still `200`,
+`429` after 30 requests per minute, per-user cap (the 19th new embedding of a user in a day answers `degraded: true` with results), manual
+keep-alive run green. Address header: a client-supplied `X-Forwarded-For` and `X-Real-IP` do not change the counted subject, a client-supplied
+`cf-connecting-ip` is rejected by the platform edge with `403` before the function runs, and the GitHub runner got its own subject (two
+subjects, no `no-ip` rows). Billing page: Free plan, spend cap on, no invoices, no payment method.
+
 **Measured**: database side (service role, warm, 20 results): about 30-80 ms for a typical query, up to about 230 ms for the
 slowest eval query; facets 65-270 ms. The `service_role` has no `statement_timeout` of its own: PostgREST requests inherit
 8 s from the `authenticator` login role (anon 3 s, authenticated 8 s); the SQL session used for admin work has 2 min. The
@@ -338,6 +345,9 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   `anon`/`authenticated` (and functions are no longer executable by PUBLIC). Every migration that adds one must grant exactly what is
   needed (column-level `select` plus an RLS policy, or `execute` for a public gate only). Internal tables (`rate_limits`,
   `query_embedding_cache`) have RLS on, no policies and no grants; only SECURITY DEFINER functions touch them.
+- **The function default is GLOBAL**: the revoke of EXECUTE from PUBLIC on future functions applies to every schema where `postgres` creates
+  functions. Any future `CREATE EXTENSION` that installs functions, and every new function, needs explicit `grant execute` to the roles
+  that must call it (usually `service_role` only).
 - **Search is reachable only through the Edge Function `search`** (see "Search gate"); the database RPCs are closed to anon.
 
 - **RLS on every table.** `anon` has **column-level** `SELECT` only: no `text_clean`, `text_original`, `question`,
