@@ -15,7 +15,12 @@ const result = (response: unknown): AnswerEvent => ({ type: 'result', response }
 const open = async (ask: (q: string) => Observable<AnswerEvent>) => {
   const source = { ask: vi.fn(ask) };
   TestBed.configureTestingModule({
-    providers: [provideRouter([{ path: '', component: AskPage }])],
+    providers: [
+      provideRouter([
+        { path: '', component: AskPage },
+        { path: 'search', component: Blank },
+      ]),
+    ],
   });
   // the page provides its own transport; tests swap it for a fake
   TestBed.overrideComponent(AskPage, {
@@ -123,14 +128,16 @@ describe('AskPage', () => {
     );
   });
 
-  it('explains not_found and links to the search with the same question', async () => {
-    const { el, askQuestion } = await open(() => of(result(fixtures.not_found)));
+  it('explains not_found and opens the search with the same question', async () => {
+    const { el, askQuestion, harness } = await open(() => of(result(fixtures.not_found)));
     await askQuestion('як вирощувати манго');
     const box = el.querySelector('[data-testid="not-found"]');
     expect(box?.textContent).toContain('На жаль, у нашій базі про це нічого немає');
     expect(box?.textContent).toContain('Ми не вигадуємо відповідей');
-    const link = box?.querySelector('a')?.getAttribute('href') ?? '';
-    expect(decodeURIComponent(link)).toContain('/search?q=як вирощувати манго');
+    expect(el.textContent).not.toContain('Не те, що шукали?');
+    box?.querySelector('button')?.click();
+    await harness.fixture.whenStable();
+    expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/search?q=як вирощувати манго');
   });
 
   it('restores the last answer after a reload without a new request', async () => {

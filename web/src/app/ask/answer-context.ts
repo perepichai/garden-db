@@ -10,4 +10,6 @@ export abstract class AnswerContext {
   abstract sourcesOf(claim: Claim): SourceRef[];
   /** Opens «Звідки це» for the claim; focus goes back to `trigger` when it closes. */
   abstract showSources(claim: Claim, trigger: HTMLElement): void;
+  /** «Пошукати схожі матеріали» (not_found): the page decides what that opens. */
+  abstract searchSimilar(): void;
 }

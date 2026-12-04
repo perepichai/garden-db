@@ -38,25 +38,10 @@
       <p class="notice" data-testid="unavailable">Зараз не вдалося отримати відповідь.</p>
     }
     @case ('done') {
-      @if (notFound()) {
-        <div class="block-card" data-testid="not-found">
-          <p class="font-semibold">На жаль, у нашій базі про це нічого немає</p>
-          <p class="mt-1 text-muted">
-            Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.
-          </p>
-          <!-- TEMPORARY until the inline fallback (PR 8): this puts the question into the URL and browser history.
-               The fallback must keep it out of the URL (CLAUDE.md: the question is NOT put in the URL). -->
-          <a
-            class="btn mt-3 inline-block no-underline"
-            routerLink="/search"
-            [queryParams]="{ q: store.question() }"
-            >Пошукати схожі матеріали</a
-          >
-        </div>
-      } @else {
-        @if (store.response(); as r) {
-          <gdb-answer-view [response]="r" />
-        }
+      @if (store.response(); as r) {
+        <gdb-answer-view [response]="r" (similar)="searchSimilar()" />
+      }
+      @if (!notFound()) {
         <p class="mt-4 text-sm text-muted">Не те, що шукали? Спробуйте запитати інакше.</p>
       }
     }

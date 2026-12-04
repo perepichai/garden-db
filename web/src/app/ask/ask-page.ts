@@ -1,6 +1,6 @@
 import { Component, computed, inject, linkedSignal } from '@angular/core';
 import { FormField, form, maxLength, submit } from '@angular/forms/signals';
-import { RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { IconSparkle } from '../ui/icon-sparkle';
 import { answerSourceProviders } from './answer-source.provider';
 import { GLOBAL_LIMIT, USER_LIMIT, quotaHint, resetTime } from './ask-copy';
@@ -13,12 +13,13 @@ import { AnswerView } from './answer-view';
  */
 @Component({
   selector: 'gdb-ask-page',
-  imports: [FormField, RouterLink, IconSparkle, AnswerView],
+  imports: [FormField, IconSparkle, AnswerView],
   providers: [answerSourceProviders, AskStore],
   templateUrl: './ask-page.html',
 })
 export class AskPage {
   protected readonly store = inject(AskStore);
+  private readonly router = inject(Router);
 
   protected readonly model = linkedSignal(() => ({ question: this.store.question() }));
   protected readonly askForm = form(this.model, (path) => {
@@ -42,6 +43,14 @@ export class AskPage {
   protected readonly notFound = computed(
     () => this.store.response()?.blocks.some((b) => b.view === 'not_found') ?? false,
   );
+
+  /**
+   * «Пошукати схожі матеріали». TEMPORARY until the inline fallback (PR 8): this puts the question into the URL and the
+   * browser history; the fallback must keep it out of the URL (CLAUDE.md: the question is NOT put in the URL).
+   */
+  protected searchSimilar(): void {
+    void this.router.navigate(['/search'], { queryParams: { q: this.store.question() } });
+  }
 
   protected onSubmit(event: Event): void {
     event.preventDefault();
