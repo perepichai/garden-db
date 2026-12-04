@@ -12,12 +12,11 @@
 //   - at most maxBlocks blocks; claims no block references are dropped, THEN at most maxClaimsPerAnswer are kept (so
 //     unreferenced claims never push out referenced ones).
 //
-// TODO(PR 11) free-text fields the model writes besides claims. They pass here on shape and length only; none of them
-// may carry an agronomic fact that is not backed by a claim with source_ids:
-//   - `variety_card.variety`, `value_list.items[].value`: run through the synonyms vocabulary; unknown → dropped or
-//     shown as plain text without a fact;
-//   - `comparison.subjects`, `comparison.context`, `disputes.topic`, `claims[].qualifier`: strip URLs/HTML, cap the
-//     length, run the name_flag check;
+// Free-text fields the model writes besides claims pass here on shape and length only; none of them may carry a fact
+// without a claim. The server (ask/answer.ts) does the content checks:
+//   - `variety_card.variety`, `value_list.items[].value`: the synonyms vocabulary or the cited sources;
+//   - `comparison.subjects`, `comparison.context`, `disputes.topic`, `claims[].qualifier`: URLs/HTML stripped, length
+//     capped, name_flag;
 //   - `disputes.dispute_ids`: keep only PUBLISHED disputes visible to anon.
 import { catalogConfig as c } from './catalog.config.ts';
 import {
@@ -60,7 +59,6 @@ const parseClaims = (raw: unknown, allowedSourceIds: ReadonlySet<number>): Claim
   const out = new Map<string, Claim>();
   for (const item of asArray(raw).slice(0, c.maxClaimsPerAnswer * 4)) {
     const p = claimSchema.safeParse(item);
-    // TODO(PR 11): `qualifier` is model free text: strip URLs/HTML, cap, name_flag (see the header).
     if (!p.success || out.has(p.data.id)) continue;
     const source_ids = [...new Set(p.data.source_ids.filter((id) => allowedSourceIds.has(id)))];
     if (source_ids.length > 0) out.set(p.data.id, { ...p.data, source_ids });
@@ -97,7 +95,6 @@ const pruneBlock = (b: AnyBlock, claims: ReadonlyMap<string, Claim>): unknown =>
       return claim_ids.length > 0 ? { ...b, props: { ...b.props, claim_ids } } : null;
     }
     case 'variety_card': {
-      // TODO(PR 11): `variety` is model free text: check it against the synonyms vocabulary.
       const attributes = b.props.attributes.map((a) => {
         const claim_ids = keep(a.claim_ids);
         return { ...a, claim_ids, status: status(a.status, claim_ids) };
@@ -105,7 +102,6 @@ const pruneBlock = (b: AnyBlock, claims: ReadonlyMap<string, Claim>): unknown =>
       return attributes.some((a) => a.claim_ids.length > 0) ? { ...b, props: { ...b.props, attributes } } : null;
     }
     case 'comparison': {
-      // TODO(PR 11): `subjects` and `context` are model free text: strip URLs/HTML, cap, name_flag.
       const rows = b.props.rows
         .map((r) => ({
           ...r,
@@ -118,7 +114,6 @@ const pruneBlock = (b: AnyBlock, claims: ReadonlyMap<string, Claim>): unknown =>
       return rows.length > 0 ? { ...b, props: { ...b.props, rows } } : null;
     }
     case 'value_list': {
-      // TODO(PR 11): `items[].value` is model free text: check it against the synonyms vocabulary.
       const items = b.props.items
         .map((i) => {
           const claim_ids = keep(i.claim_ids);
@@ -128,7 +123,6 @@ const pruneBlock = (b: AnyBlock, claims: ReadonlyMap<string, Claim>): unknown =>
       return items.length > 0 ? { ...b, props: { ...b.props, items } } : null;
     }
     case 'disputes': {
-      // TODO(PR 11): `topic` is model free text (strip, cap, name_flag); `dispute_ids`: published + visible only.
       const positions = b.props.positions.map((p) => ({ claim_ids: keep(p.claim_ids) })).filter((p) => p.claim_ids.length > 0);
       return positions.length >= c.disputePositions.min ? { ...b, props: { ...b.props, positions } } : null;
     }

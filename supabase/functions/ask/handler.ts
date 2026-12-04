@@ -1,18 +1,19 @@
-// Edge Function `ask` («Запитати AI», CLAUDE.md «Agentic UI v1»). So far (PR 10): the gate, the daily quota, retrieval
-// and the response contract. There is NO LLM yet: a question that gets a reservation answers `not_found`, with the
-// records found for it in `sources`. The reservation is real and is not refunded.
+// Edge Function `ask` («Запитати AI», CLAUDE.md «Agentic UI v1»): gate, daily quota, retrieval, one model call
+// (Gemini -> Groq), server-side validation, ai_log.
 //
 // Request:  POST { question }                      (<= 4 KB, question 1..500 characters)
-// Response: AskResponse (shared ui-catalog schema) with status not_found | user_limit_reached | global_limit_reached |
-//           ai_unavailable (retrieval failed after the reservation) and the quota state.
-//           Errors before a reservation: 400 / 403 / 405 / 413 / 503 { error }.
-// Logging: only event codes and counts. Never the question, the address, a key or a request body.
+// Response: AskResponse (shared ui-catalog schema) with status ok | not_found | user_limit_reached |
+//           global_limit_reached | ai_unavailable (retrieval or every provider failed) and the quota state. The
+//           reservation is not refunded. Errors before a reservation: 400 / 403 / 405 / 413 / 503 { error }.
+// Logging: only event codes and counts. Never the question, the address, a key or a request body. (ai_log in the
+// database keeps the question, with contact details removed.)
 import { Unavailable, clientUser, json, openRequest, serviceRpc, serviceSelect } from '../_shared/edge.ts';
-import type { VectorDeps } from '../_shared/query-vector.ts';
 import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schemas.ts';
+import { generate, type Generated, type Keys } from './generate.ts';
 import { parseQuestion } from './parse.ts';
 import { reserveQuestion, type Reservation } from './quota.ts';
-import { retrieve } from './retrieval.ts';
+import { retrieve, type AskDeps } from './retrieval.ts';
+import { scrubForLog } from './text.ts';
 
 const LIMITED = { user_limit: 'user_limit_reached', global_limit: 'global_limit_reached' } as const;
 
@@ -25,22 +26,56 @@ const noAnswer = (status: 'user_limit_reached' | 'global_limit_reached' | 'ai_un
   answer: { status, claims: [], blocks: [], sources: [] },
 });
 
-export const createHandler = (deps: VectorDeps) => {
+export const createHandler = (deps: AskDeps) => {
   const rpc = serviceRpc(deps);
   const select = serviceSelect(deps);
+  const keys: Keys = { gemini: deps.env.geminiKey, groq: deps.env.groqKey };
 
   const failure = (e: unknown, started: number): void =>
     deps.log({ ev: 'error', kind: e instanceof Unavailable ? 'backend' : 'internal', ms: Date.now() - started });
+
+  /** ai_log is a record, not a condition: a failure to write it changes nothing for the user. */
+  const remember = async (question: string, provider: string, status: AskResponse['status'], sourceIds: number[], nameFlag: boolean): Promise<void> => {
+    try {
+      await rpc('ask_log_add', {
+        p_question: scrubForLog(question),
+        p_source_ids: sourceIds,
+        p_provider: provider,
+        p_not_found: status === 'not_found',
+        p_name_flag: nameFlag,
+      });
+    } catch (e) {
+      deps.log({ ev: 'error', kind: e instanceof Unavailable ? 'ai_log' : 'internal' });
+    }
+  };
 
   /** After the reservation nothing is refunded, so any trouble still answers, with the quota state. */
   const answerTo = async (question: string, reservation: Reservation, started: number): Promise<Outcome> => {
     if (reservation.status !== 'ok') return noAnswer(LIMITED[reservation.status]);
     try {
       const r = await retrieve(deps, rpc, select, question);
+      const counts = { vectors: r.vectors, context: r.context.length, disputes: r.disputes.length, hints: r.hints.length };
+      // nothing retrieved: there is no evidence a model could answer from
+      const out: Generated | { answer: null; attempts: string[] } =
+        r.context.length === 0
+          ? { answer: { status: 'not_found', claims: [], blocks: [{ view: 'not_found', props: { reason: 'insufficient' } }], sources: [] }, nameFlag: false, provider: 'none', attempts: [] }
+          : await generate(deps.fetch, keys, r, question);
+      if (out.answer === null) {
+        await remember(question, 'none', 'ai_unavailable', [], false);
+        return { ...noAnswer('ai_unavailable'), counts: { ...counts, attempts: out.attempts } };
+      }
+      await remember(question, out.provider, out.answer.status, out.answer.sources.map((x) => x.id), out.nameFlag);
       return {
-        // PR 11: the model answers from r.context / r.disputes / r.hints
-        answer: { status: 'not_found', claims: [], blocks: [{ view: 'not_found', props: { reason: 'insufficient' } }], sources: r.sources },
-        counts: { vectors: r.vectors, sources: r.sources.length, context: r.context.length, disputes: r.disputes.length, hints: r.hints.length },
+        answer: out.answer,
+        counts: {
+          ...counts,
+          provider: out.provider,
+          attempts: out.attempts,
+          tokens: out.tokens,
+          claims: out.answer.claims.length,
+          sources: out.answer.sources.length,
+          name_flag: out.nameFlag,
+        },
       };
     } catch (e) {
       failure(e, started);

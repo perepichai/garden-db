@@ -200,11 +200,8 @@ export type ModelOutput = z.infer<typeof modelOutputSchema>;
  * JSON Schema generated from modelOutputSchema (zod `toJSONSchema`, input side). Refinements are not representable and
  * are re-checked on the server.
  *
- * NOT VERIFIED against any provider: Gemini / Groq structured output may reject or ignore parts of it. It contains
- * `oneOf` (the block union), `const`, `pattern` and `$schema`; objects have no `additionalProperties: false`; optional
- * fields are missing from `required`. Do not send it to a provider as is.
- * TODO(PR 11): add a separate provider-compatible export after checking the CURRENT official docs of both providers,
- * test it with one real call each, and keep validating the parsed output with zod (the source of truth).
+ * Not sent to a provider as is (`oneOf`, `const`, `pattern`, optional fields): `ask/provider-schema.ts` derives the
+ * provider-compatible form. zod stays the source of truth: the parsed output is validated with it.
  */
 export const modelOutputJsonSchema = (): Record<string, unknown> => z.toJSONSchema(modelOutputSchema, { io: 'input' });
 

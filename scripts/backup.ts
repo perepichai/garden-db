@@ -17,7 +17,7 @@ const keepArg = process.argv.indexOf('--keep');
 const keep = keepArg > 0 ? Number(process.argv[keepArg + 1]) : 8;
 
 // Add new public tables here when a migration creates them (summaries, ai_log, rate_limits, ...).
-const TABLES = ['sources', 'crops', 'categories', 'synonyms', 'videos', 'documents', 'disputes', 'dispute_documents', 'settings'];
+const TABLES = ['sources', 'crops', 'categories', 'synonyms', 'videos', 'documents', 'disputes', 'dispute_documents', 'settings', 'ai_log'];
 const SKIP_COLUMNS = ['embedding', 'fts'];
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -36,8 +36,12 @@ function query(sql: string): any[] {
   return parsed.rows as any[];
 }
 
+// a backup is taken BEFORE a migration is applied, so a table the migration creates may not exist yet
+const existing = new Set(query(`select tablename from pg_catalog.pg_tables where schemaname = 'public'`).map((x) => x.tablename));
+for (const t of TABLES.filter((x) => !existing.has(x))) console.log(`${t.padEnd(18)} not in the database yet`);
+
 const manifest: Record<string, { rows: number; sha256: string }> = {};
-for (const t of TABLES) {
+for (const t of TABLES.filter((x) => existing.has(x))) {
   const minus = SKIP_COLUMNS.map((c) => ` - '${c}'`).join('');
   const rows = query(`select to_jsonb(t)${minus} as r from public.${t} t order by 1`).map((x) => x.r);
   const body = rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '');

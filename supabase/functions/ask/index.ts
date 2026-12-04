@@ -10,6 +10,7 @@ Deno.serve(
       serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
       hmacSecret: Deno.env.get('HMAC_SECRET') ?? '',
       geminiKey: Deno.env.get('GEMINI_API_KEY') ?? '',
+      groqKey: Deno.env.get('GROQ_API_KEY') ?? '',
       extraOrigins: (Deno.env.get('ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     },
     fetch: globalThis.fetch,

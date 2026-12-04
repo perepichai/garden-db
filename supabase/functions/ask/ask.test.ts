@@ -46,7 +46,7 @@ const setup = (o: Options = {}) => {
     return new Response(JSON.stringify({ status, user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00' }));
   }) as typeof fetch;
   const handler = createHandler({
-    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'gemini-key', extraOrigins: ['https://site.example'] },
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'gemini-key', groqKey: '', extraOrigins: ['https://site.example'] },
     fetch: fakeFetch,
     log: (e) => logs.push(e),
   });
@@ -69,7 +69,7 @@ test('parseQuestion: normalizes, drops unknown fields, rejects bad input', () =>
   for (const bad of [null, [], 'калій', {}, { question: 5 }, { question: '   ' }, { q: 'калій' }]) assert.equal(parseQuestion(bad), null);
 });
 
-test('a question is reserved (limits from config) and answered with not_found and the quota state', async () => {
+test('a question is reserved (limits from config) and, with nothing retrieved, answered not_found with the quota state', async () => {
   const t = setup();
   const res = await t.post({ question: 'калій', p_user_day_limit: 1000000 });
   assert.equal(res.status, 200);
