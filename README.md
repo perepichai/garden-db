@@ -305,6 +305,27 @@ the first deploy and recorded in the PR.
 
 Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `functions-ci`.
 
+## AI answers (Edge Function `ask`) — skeleton, not deployed
+
+`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B). So far: the gate, the daily quota and
+the response contract. There is **no retrieval and no LLM yet**: a question that gets a reservation answers
+`ai_unavailable`, and the reservation is still counted. Do not open it to the public in this state.
+
+- **Request** `POST /functions/v1/ask` `{ "question": "..." }` (at most 4 KB, question 1..500 characters).
+  **Response**: `AskResponse` of the shared UI catalog, always with `quota { user_remaining, user_limit,
+  global_exhausted, resets_at }`; status `user_limit_reached`, `global_limit_reached` or (for now) `ai_unavailable`.
+  Errors are generic (`400/403/405/413/503`); an invalid request counts nothing.
+- **Quota**: 20 questions per user and 150 answers in total per UTC day (temporary; only in `_shared/ai.config.ts` →
+  `ask.quota`). `ask_quota_reserve` (service role only, migration `20261204130000`) checks and counts both in one
+  transaction under an advisory lock, before anything costs provider quota; nothing is refunded. If the database does
+  not answer, `ask` answers `503` and calls nothing. There is no per-minute limit (owner decision).
+- **Gate**: shared with `search` (`_shared/edge.ts`, `_shared/gate.ts`): allowed origins + `ALLOWED_ORIGINS`, body cap,
+  user = HMAC of the trusted client-IP header (`HMAC_SECRET`); requests without it share one subject, so one quota.
+- **Deno**: `supabase/functions/ask/deno.json` maps `zod` to `npm:zod@4.6.7` (checked with `deno check` and `deno run`
+  under Deno 2.9.6; the hosted runtime is verified at the first deploy).
+- **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run` → `db push` → deploy with
+  `--no-verify-jwt`. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+
 ## UI block catalog (shared by `ask` and the web app)
 
 `supabase/functions/_shared/ui-catalog/` is the single source of truth for «Запитати AI» answers (CLAUDE.md «Agentic UI
@@ -315,7 +336,7 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
 - Node: tested by `npm run test:functions` (zod comes from the root `package.json`).
 - Web: imported as `@ui-catalog/*` (path in `web/tsconfig.json`; `zod` is mapped to `web/node_modules/zod`, so web CI
   needs only `web/` dependencies). Both copies of zod are pinned to the same exact version: upgrade them together.
-- Deno (Edge Functions): the function's `deno.json` maps `zod` to `npm:zod@<same version>` (added with `ask`).
+- Deno (Edge Functions): the function's `deno.json` maps `zod` to `npm:zod@<same version>` (`ask/deno.json`, kept equal by a test).
 - Import zod as `import * as z from 'zod'`: with `import { z }` the bundle was about 3x larger (95 vs 30 KB gzip).
 - Import extensions: inside `web/` import WITHOUT `.ts`, relative paths and `@ui-catalog/*` alike (enforced by ESLint
   `@typescript-eslint/no-restricted-imports`); `allowImportingTsExtensions` in `web/tsconfig.json` exists only because the

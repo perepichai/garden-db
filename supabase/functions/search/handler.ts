@@ -8,8 +8,9 @@
 //           come from full-text + trigram only and the UI shows a note.
 // Logging: only event codes and counts. Never the query, the address, a key or a request body.
 import { aiConfig } from '../_shared/ai.config.ts';
+import { Unavailable, clientUser, json, openRequest, serviceRpc } from '../_shared/edge.ts';
 import { gateConfig } from '../_shared/gate.config.ts';
-import { clientSubject, corsHeaders, hmacHex, normalizeQuery, normalizeVector, parseRequest } from '../_shared/gate.ts';
+import { hmacHex, normalizeQuery, normalizeVector, parseRequest } from '../_shared/gate.ts';
 
 export interface Env {
   supabaseUrl: string;
@@ -25,36 +26,9 @@ export interface Deps {
   log: (event: Record<string, unknown>) => void;
 }
 
-class Unavailable extends Error {}
-
-const json = (status: number, body: unknown, extra: Record<string, string> = {}): Response =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
-  });
-
 export const createHandler = (deps: Deps) => {
   const { env } = deps;
-  const rpc = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
-    const headers: Record<string, string> = { apikey: env.serviceKey, 'content-type': 'application/json' };
-    if (env.serviceKey.startsWith('eyJ')) headers.authorization = `Bearer ${env.serviceKey}`; // legacy JWT keys only
-    let res: Response;
-    try {
-      res = await deps.fetch(`${env.supabaseUrl}/rest/v1/rpc/${name}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(args),
-        signal: AbortSignal.timeout(gateConfig.request.backendTimeoutMs),
-      });
-    } catch {
-      throw new Unavailable();
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw new Unavailable();
-    }
-    return res.json();
-  };
+  const rpc = serviceRpc(deps);
 
   /** The provider call for ONE query vector. Returns the vector, or a failure kind. */
   const embed = async (text: string): Promise<{ vec: number[] } | { fail: 'rate' | 'transient' }> => {
@@ -135,36 +109,14 @@ export const createHandler = (deps: Deps) => {
 
   return async (req: Request): Promise<Response> => {
     const started = Date.now();
-    const origin = req.headers.get('origin');
-    const allowed = [...gateConfig.allowedOrigins, ...env.extraOrigins];
-    const cors = corsHeaders(origin, allowed);
-    if (origin && !allowed.includes(origin)) return json(403, { error: 'forbidden' }, cors);
-    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' }, { ...cors, allow: 'POST, OPTIONS' });
-    if (!env.supabaseUrl || !env.serviceKey || !env.hmacSecret) {
-      deps.log({ ev: 'misconfigured' });
-      return json(503, { error: 'unavailable' }, cors);
-    }
-
-    // body: size-capped before parsing
-    const declared = Number(req.headers.get('content-length') ?? '0');
-    if (declared > gateConfig.request.maxBodyBytes) return json(413, { error: 'too_large' }, cors);
-    const text = await req.text().catch(() => null);
-    if (text === null || new TextEncoder().encode(text).length > gateConfig.request.maxBodyBytes) return json(413, { error: 'too_large' }, cors);
-    let body: unknown;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      return json(400, { error: 'bad_request' }, cors);
-    }
+    const opened = await openRequest(req, deps);
+    if ('reply' in opened) return opened.reply;
+    const { body, cors } = opened;
     const parsed = parseRequest(body);
     if (!parsed.ok) return json(400, { error: parsed.error }, cors);
     const r = parsed.value;
 
-    // who is asking: keyed hash of the client address; the raw address is never stored or logged
-    const subjectRaw = clientSubject(req.headers);
-    const known = subjectRaw !== null;
-    const user = known ? (await hmacHex(env.hmacSecret, 'ip:' + subjectRaw)).slice(0, 32) : 'no-ip';
+    const { user, known } = await clientUser(req.headers, env.hmacSecret);
     const limits = known ? gateConfig.rateLimit : gateConfig.rateLimit.noIp;
 
     try {
