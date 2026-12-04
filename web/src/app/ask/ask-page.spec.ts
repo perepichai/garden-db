@@ -1,10 +1,11 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { fixtures } from '@ui-catalog/fixtures';
 import { Observable, Subject, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { routes } from '../app.routes';
+import { legacySearchRedirect, routes } from '../app.routes';
 import { ANSWER_SOURCE, AnswerEvent } from './answer-source';
 import { AskPage } from './ask-page';
 import { AskStore, STORAGE_KEY } from './ask-store';
@@ -98,6 +99,14 @@ describe('AskPage', () => {
     expect(el.querySelector('[data-testid="block"]')).toBeNull();
   });
 
+  it('shows the limit text once: the quota hint hides while the limit message is shown', async () => {
+    const { el, askQuestion } = await open(() => of(result(fixtures.user_limit_reached)));
+    await askQuestion('x');
+    const text = el.textContent ?? '';
+    expect(text.split('Питання на сьогодні закінчились').length - 1).toBe(1);
+    expect(el.querySelector('[data-testid="quota-hint"]')).toBeNull();
+  });
+
   it('shows the global limit message', async () => {
     const { el, askQuestion } = await open(() => of(result(fixtures.global_limit_reached)));
     await askQuestion('x');
@@ -140,5 +149,34 @@ describe('AskPage', () => {
     await askQuestion('я'.repeat(501));
     expect(source.ask).not.toHaveBeenCalled();
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Не більше 500 символів');
+  });
+});
+
+@Component({ template: '' })
+class Blank {}
+
+describe('legacy search links', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const go = async (url: string) => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: '', pathMatch: 'full', canActivate: [legacySearchRedirect], component: Blank },
+          { path: 'search', component: Blank },
+        ]),
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(url);
+    return TestBed.inject(Router).url;
+  };
+
+  it('sends #/?q=… to #/search with all parameters', async () => {
+    expect(decodeURIComponent(await go('/?q=калій&crop=peach'))).toBe('/search?q=калій&crop=peach');
+  });
+
+  it('keeps #/ without q on the AI page', async () => {
+    expect(await go('/')).toBe('/');
   });
 });

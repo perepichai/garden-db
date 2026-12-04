@@ -44,6 +44,8 @@
           <p class="mt-1 text-muted">
             Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.
           </p>
+          <!-- TEMPORARY until the inline fallback (PR 8): this puts the question into the URL and browser history.
+               The fallback must keep it out of the URL (CLAUDE.md: the question is NOT put in the URL). -->
           <a
             class="btn mt-3 inline-block no-underline"
             routerLink="/search"

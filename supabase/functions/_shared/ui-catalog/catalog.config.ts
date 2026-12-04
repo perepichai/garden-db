@@ -3,6 +3,9 @@
 // AI quotas (per-user / global answers per day) are NOT here: they go into ai.config.ts (`ask` section).
 
 export const catalogConfig = {
+  // Question / search query length (characters). The ONE value for the web app (search box and «Запитати»); the
+  // search gate has its own copy (gateConfig.request.maxQueryChars), kept equal by a unit test.
+  maxQuestionChars: 500,
   maxBlocks: 3, // blocks per answer
   maxClaimsPerAnswer: 24, // claims per response, all blocks together
   maxClaimsPerRef: 8, // claim ids in one `answer` block / list item / attribute / cell / dispute position

@@ -28,9 +28,10 @@ export class AskPage {
   });
 
   protected readonly loading = computed(() => this.store.state() === 'loading');
+  /** Hidden while the limit message is shown: it would repeat the same text. */
   protected readonly hint = computed(() => {
     const q = this.store.quota();
-    return q ? quotaHint(q) : null;
+    return q && this.store.state() !== 'limited' ? quotaHint(q) : null;
   });
   protected readonly limitText = computed(() => {
     const r = this.store.response();

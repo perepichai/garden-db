@@ -1,4 +1,11 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { CanActivateFn, Router, Routes } from '@angular/router';
+
+/** Links saved before the AI page took `#/` (`#/?q=…&crop=…`) still open the search with the same parameters. */
+export const legacySearchRedirect: CanActivateFn = (route) =>
+  route.queryParamMap.has('q')
+    ? inject(Router).createUrlTree(['/search'], { queryParams: route.queryParams })
+    : true;
 
 export const routes: Routes = [
   {
@@ -6,6 +13,7 @@ export const routes: Routes = [
     path: '',
     pathMatch: 'full',
     title: 'Запитати',
+    canActivate: [legacySearchRedirect],
     loadComponent: () => import('./ask/ask-page').then((m) => m.AskPage),
   },
   {

@@ -1,4 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import { catalogConfig } from '@ui-catalog/catalog.config';
 import type { AskResponse, AskStatus, Quota } from '@ui-catalog/schemas';
 import { parseAskResponse } from '@ui-catalog/validate';
 import { Subscription } from 'rxjs';
@@ -8,7 +9,7 @@ export type AskState = 'idle' | 'loading' | 'done' | 'limited' | 'error';
 
 /** The last question + answer, kept for the tab's lifetime so a reload restores it without a new (quota) request. */
 export const STORAGE_KEY = 'gdb.ask.last.v1';
-export const MAX_QUESTION_CHARS = 500;
+export const MAX_QUESTION_CHARS = catalogConfig.maxQuestionChars;
 
 const stateOf = (s: AskStatus): AskState =>
   s === 'user_limit_reached' || s === 'global_limit_reached'
@@ -29,8 +30,16 @@ export class AskStore {
   readonly state = signal<AskState>('idle');
   readonly question = signal('');
   readonly response = signal<AskResponse | null>(null);
-  /** The latest quota state from the server; null until the first answer (no numbers are ever invented). */
+  /**
+   * The latest quota state from the server; null until the first answer (no numbers are ever invented). After a
+   * reload it is the quota saved with the last answer, so questions asked meanwhile in another tab are not counted
+   * until the next answer brings a fresh value from the server.
+   */
   readonly quota = signal<Quota | null>(null);
+  /**
+   * The transport's progress step. NOT shown in v1 (the page always says «Шукаю відповідь у джерелах…»); kept for the
+   * later progress steps («шукаю в джерелах», «складаю відповідь», CLAUDE.md «Streaming») and Stage 7.
+   */
   readonly step = signal<ProgressStep | null>(null);
 
   constructor() {

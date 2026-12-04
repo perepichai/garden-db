@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { gateConfig } from '../gate.config.ts';
 import { catalogConfig } from './catalog.config.ts';
 import { fixtures } from './fixtures.ts';
 import { type AskResponse, VIEWS, askResponseSchema, modelOutputJsonSchema, modelOutputSchema, quotaSchema, sourceRefSchema } from './schemas.ts';
@@ -355,4 +356,8 @@ test('SourceRef.time: minutes and seconds 00–59, hours 0–23', () => {
   const ok = (time: string): boolean => sourceRefSchema.safeParse({ ...fixtures.answer.sources[0], time }).success;
   for (const t of ['0:00', '00:00', '9:05', '12:34', '59:59', '1:02:03', '23:59:59']) assert.ok(ok(t), t);
   for (const t of ['60:00', '12:60', '24:00:00', '1:60:00', '1:02:60', '123:00', '1:2', 'ab:cd', '']) assert.ok(!ok(t), t);
+});
+
+test('the question limit of the web app equals the search gate limit', () => {
+  assert.equal(catalogConfig.maxQuestionChars, gateConfig.request.maxQueryChars);
 });
