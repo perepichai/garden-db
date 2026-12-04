@@ -16,16 +16,25 @@ interface Options {
   userUsed?: number;
   globalUsed?: number;
   reply?: () => Response | Promise<Response>;
+  /** Answers of the retrieval calls, by RPC / table name. */
+  backend?: Record<string, () => Response | Promise<Response>>;
 }
 
 const setup = (o: Options = {}) => {
   const state = { user: o.userUsed ?? 0, global: o.globalUsed ?? 0 };
   const rpc: { name: string; args: Record<string, unknown> }[] = [];
   const signals: unknown[] = [];
+  const other: { name: string; args: Record<string, unknown> }[] = [];
   const logs: Record<string, unknown>[] = [];
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const name = String(url).split('/rpc/')[1] ?? String(url);
-    const args = JSON.parse(String(init.body)) as Record<string, unknown>;
+    const args = (init.body ? JSON.parse(String(init.body)) : {}) as Record<string, unknown>;
+    if (name !== 'ask_quota_reserve') {
+      other.push({ name, args });
+      const answer = o.backend?.[name.split('?')[0]!.split('/').at(-1)!];
+      if (answer) return answer();
+      return new Response(JSON.stringify(name.includes('search_documents') || name.includes('synonyms') ? [] : null));
+    }
     rpc.push({ name, args });
     signals.push(init.signal);
     if (o.reply) return o.reply();
@@ -37,13 +46,13 @@ const setup = (o: Options = {}) => {
     return new Response(JSON.stringify({ status, user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00' }));
   }) as typeof fetch;
   const handler = createHandler({
-    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', extraOrigins: ['https://site.example'] },
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'gemini-key', extraOrigins: ['https://site.example'] },
     fetch: fakeFetch,
     log: (e) => logs.push(e),
   });
   const post = (body: unknown, headers: Record<string, string> = { 'cf-connecting-ip': '203.0.113.7' }) =>
     handler(new Request('https://x/ask', { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }));
-  return { handler, post, rpc, logs, signals };
+  return { handler, post, rpc, other, logs, signals };
 };
 
 const read = async (res: Response): Promise<AskResponse> => askResponseSchema.parse(await res.json());
@@ -60,12 +69,12 @@ test('parseQuestion: normalizes, drops unknown fields, rejects bad input', () =>
   for (const bad of [null, [], 'калій', {}, { question: 5 }, { question: '   ' }, { q: 'калій' }]) assert.equal(parseQuestion(bad), null);
 });
 
-test('a question is reserved (limits from config) and answered with ai_unavailable and the quota state', async () => {
+test('a question is reserved (limits from config) and answered with not_found and the quota state', async () => {
   const t = setup();
   const res = await t.post({ question: 'калій', p_user_day_limit: 1000000 });
   assert.equal(res.status, 200);
   const b = await read(res);
-  assert.equal(b.status, 'ai_unavailable');
+  assert.equal(b.status, 'not_found');
   assert.deepEqual(b.quota, { user_remaining: userPerDay - 1, user_limit: userPerDay, global_exhausted: false, resets_at: '2026-12-05T00:00:00.000Z' });
   assert.equal(t.rpc.length, 1);
   assert.equal(t.rpc[0].name, 'ask_quota_reserve');
@@ -78,7 +87,7 @@ test('user limit: question limit+1 of a day is rejected with user_limit_reached'
   const t = setup();
   let last!: AskResponse;
   for (let i = 0; i < userPerDay; i++) last = await read(await t.post({ question: 'калій' }));
-  assert.equal(last.status, 'ai_unavailable');
+  assert.equal(last.status, 'not_found');
   assert.equal(last.quota.user_remaining, 0);
   const over = await read(await t.post({ question: 'калій' }));
   assert.equal(over.status, 'user_limit_reached');
@@ -88,7 +97,7 @@ test('user limit: question limit+1 of a day is rejected with user_limit_reached'
 
 test('global limit: global_limit_reached, also when the user has questions left; the last one flags global_exhausted', async () => {
   const last = await read(await setup({ globalUsed: globalPerDay - 1 }).post({ question: 'калій' }));
-  assert.equal(last.status, 'ai_unavailable');
+  assert.equal(last.status, 'not_found');
   assert.equal(last.quota.global_exhausted, true);
   const over = await read(await setup({ globalUsed: globalPerDay, userUsed: 3 }).post({ question: 'калій' }));
   assert.equal(over.status, 'global_limit_reached');

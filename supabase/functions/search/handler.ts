@@ -7,10 +7,10 @@
 //           degraded = the query vector could not be used (budget spent, per-user cap, provider trouble): the results
 //           come from full-text + trigram only and the UI shows a note.
 // Logging: only event codes and counts. Never the query, the address, a key or a request body.
-import { aiConfig } from '../_shared/ai.config.ts';
 import { Unavailable, clientUser, json, openRequest, serviceRpc } from '../_shared/edge.ts';
 import { gateConfig } from '../_shared/gate.config.ts';
-import { hmacHex, normalizeQuery, normalizeVector, parseRequest } from '../_shared/gate.ts';
+import { normalizeQuery, parseRequest } from '../_shared/gate.ts';
+import { queryVector, type EmbeddingBudget } from '../_shared/query-vector.ts';
 
 export interface Env {
   supabaseUrl: string;
@@ -30,81 +30,20 @@ export const createHandler = (deps: Deps) => {
   const { env } = deps;
   const rpc = serviceRpc(deps);
 
-  /** The provider call for ONE query vector. Returns the vector, or a failure kind. */
-  const embed = async (text: string): Promise<{ vec: number[] } | { fail: 'rate' | 'transient' }> => {
-    const cfg = aiConfig.embedding;
-    let res: Response;
-    try {
-      res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:embedContent`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': env.geminiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ content: { parts: [{ text }] }, taskType: cfg.queryTask, outputDimensionality: cfg.dimensions }),
-        signal: AbortSignal.timeout(gateConfig.embedding.requestTimeoutMs),
-      });
-    } catch {
-      return { fail: 'transient' };
-    }
-    if (res.status === 429 || res.status === 401 || res.status === 403) {
-      await res.body?.cancel();
-      return { fail: 'rate' };
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      return { fail: 'transient' };
-    }
-    const j = (await res.json().catch(() => null)) as { embedding?: { values?: unknown } } | null;
-    const vec = normalizeVector(j?.embedding?.values, cfg.dimensions);
-    return vec ? { vec } : { fail: 'transient' };
-  };
-
-  /** Cache -> budget -> provider. Never throws: any trouble degrades to FTS + trigram. */
-  const queryVector = async (
-    key: string,
-    display: string,
-    user: string,
-  ): Promise<{ vec: number[] | null; vectors: 'cache' | 'fresh' | 'none'; reason?: string }> => {
-    const ecfg = gateConfig.embedding;
-    let hash: string;
-    try {
-      hash = await hmacHex(env.hmacSecret, 'q:' + key);
-      const cached = (await rpc('gate_embedding_get', { p_hash: hash })) as string | null;
-      if (typeof cached === 'string') {
-        const arr = JSON.parse(cached) as unknown;
-        if (Array.isArray(arr) && arr.length === aiConfig.embedding.dimensions) return { vec: arr as number[], vectors: 'cache' };
-      }
-    } catch {
-      return { vec: null, vectors: 'none', reason: 'unavailable' };
-    }
-    let status: unknown;
-    try {
-      status = await rpc('gate_embedding_reserve', {
-        p_user: user,
-        p_user_day_limit: ecfg.budget.userPerDay,
-        p_minute_limit: ecfg.budget.searchPerMinute,
-        p_search_day_limit: ecfg.budget.dailyTotal - ecfg.budget.askReserved,
-        p_total_day_limit: ecfg.budget.dailyTotal,
-      });
-    } catch {
-      return { vec: null, vectors: 'none', reason: 'unavailable' };
-    }
-    if (status !== 'ok') return { vec: null, vectors: 'none', reason: String(status) };
-
-    const out = await embed(display);
-    if ('fail' in out) {
-      try {
-        if (out.fail === 'rate') await rpc('gate_embedding_breaker_trip', { p_seconds: ecfg.breakerSeconds });
-        else await rpc('gate_embedding_release', { p_user: user });
-      } catch {
-        /* the next request will find out */
-      }
-      return { vec: null, vectors: 'none', reason: out.fail === 'rate' ? 'provider_limit' : 'provider_error' };
-    }
-    try {
-      await rpc('gate_embedding_store', { p_hash: hash, p_embedding: out.vec, p_ttl_seconds: ecfg.cache.ttlSeconds, p_max_rows: ecfg.cache.maxRows });
-    } catch {
-      /* a failed cache write only costs a later re-embedding */
-    }
-    return { vec: out.vec, vectors: 'fresh' };
+  /** The budget of `search`: per user, per minute and per day, leaving the share reserved for «Запитати AI». */
+  const budget = (user: string): EmbeddingBudget => {
+    const b = gateConfig.embedding.budget;
+    return {
+      reserve: () =>
+        rpc('gate_embedding_reserve', {
+          p_user: user,
+          p_user_day_limit: b.userPerDay,
+          p_minute_limit: b.searchPerMinute,
+          p_search_day_limit: b.dailyTotal - b.askReserved,
+          p_total_day_limit: b.dailyTotal,
+        }),
+      release: () => rpc('gate_embedding_release', { p_user: user }),
+    };
   };
 
   return async (req: Request): Promise<Response> => {
@@ -133,7 +72,7 @@ export const createHandler = (deps: Deps) => {
       }
 
       const norm = normalizeQuery(r.q);
-      const v = await queryVector(norm.key, norm.display, user);
+      const v = await queryVector(deps, rpc, norm, budget(user));
       const common = { query_text: norm.display, query_embedding: v.vec, filters: r.filters };
       const [rows, facets] = await Promise.all([
         rpc('search_documents', { ...common, result_limit: r.limit }),

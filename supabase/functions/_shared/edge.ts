@@ -25,30 +25,44 @@ export interface GateDeps {
   log: (event: Record<string, unknown>) => void;
 }
 
-/** PostgREST RPC with the service role. Any failure is `Unavailable`; backend details never travel further. */
+/** One PostgREST call with the service role. Any failure is `Unavailable`; backend details never travel further. */
+const serviceCall = async (deps: GateDeps, path: string, init: { method: 'GET' | 'POST'; body?: string }): Promise<unknown> => {
+  const { supabaseUrl, serviceKey } = deps.env;
+  const headers: Record<string, string> = { apikey: serviceKey, 'content-type': 'application/json' };
+  if (serviceKey.startsWith('eyJ')) headers.authorization = `Bearer ${serviceKey}`; // legacy JWT keys only
+  let res: Response;
+  try {
+    res = await deps.fetch(`${supabaseUrl}/rest/v1/${path}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(gateConfig.request.backendTimeoutMs),
+    });
+  } catch {
+    throw new Unavailable();
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Unavailable();
+  }
+  if (res.status === 204) return null; // a `returns void` function
+  try {
+    return await res.json();
+  } catch {
+    throw new Unavailable();
+  }
+};
+
+/** A database function. Arguments are built by the server from validated values. */
 export const serviceRpc =
   (deps: GateDeps) =>
-  async (name: string, args: Record<string, unknown>): Promise<unknown> => {
-    const { supabaseUrl, serviceKey } = deps.env;
-    const headers: Record<string, string> = { apikey: serviceKey, 'content-type': 'application/json' };
-    if (serviceKey.startsWith('eyJ')) headers.authorization = `Bearer ${serviceKey}`; // legacy JWT keys only
-    let res: Response;
-    try {
-      res = await deps.fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(args),
-        signal: AbortSignal.timeout(gateConfig.request.backendTimeoutMs),
-      });
-    } catch {
-      throw new Unavailable();
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw new Unavailable();
-    }
-    return res.json();
-  };
+  (name: string, args: Record<string, unknown>): Promise<unknown> =>
+    serviceCall(deps, `rpc/${name}`, { method: 'POST', body: JSON.stringify(args) });
+
+/** A table read; `query` is built by the server from constants only, never from request data. */
+export const serviceSelect =
+  (deps: GateDeps) =>
+  (query: string): Promise<unknown> =>
+    serviceCall(deps, query, { method: 'GET' });
 
 /**
  * Origin, preflight, method, configuration and the body (size-capped BEFORE parsing). Either the reply to send at once

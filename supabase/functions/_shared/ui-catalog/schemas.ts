@@ -59,7 +59,7 @@ export const sourceRefSchema = z.object({
   // key_facts prefix (snippet_kind = summary), original language. null or '' = no summary: a VALID state (an empty
   // key_facts; the search SQL returns ''), never a reason to drop the source. The UI then shows only the source line
   // and the «Дивитися з…» link, without «Коротко:».
-  // TODO(PR 10/11): the server builds it with truncateSummary() (validate.ts), the same cut as the search snippet, so
+  // The server builds it with truncateSummary() (validate.ts), the same cut as the search snippet (ask/sources.ts), so
   // an over-long summary is shortened on the server and never makes the client drop the source.
   summary: z.string().max(c.maxSummaryChars).nullable(),
 });

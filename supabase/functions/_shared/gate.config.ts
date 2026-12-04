@@ -48,6 +48,7 @@ export const gateConfig = {
       askReserved: 300, // never spent by search: kept for «Запитати AI» (150 answers/day + margin)
       userPerDay: 20, // NEW embeddings one user may cause per UTC day (cache hits are free)
       searchPerMinute: 40, // global, below the provider's 100 RPM and leaving room for ask
+      askPerMinute: 40, // global, the same for `ask`
     },
     cache: {
       ttlSeconds: 14 * 24 * 3600,

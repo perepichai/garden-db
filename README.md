@@ -305,16 +305,17 @@ the first deploy and recorded in the PR.
 
 Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `functions-ci`.
 
-## AI answers (Edge Function `ask`) — skeleton, not deployed
+## AI answers (Edge Function `ask`) — no model yet, not deployed
 
-`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B). So far: the gate, the daily quota and
-the response contract. There is **no retrieval and no LLM yet**: a question that gets a reservation answers
-`ai_unavailable`, and the reservation is still counted. Do not open it to the public in this state.
+`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B). So far: the gate, the daily quota,
+retrieval and the response contract. There is **no LLM yet**: a question that gets a reservation answers `not_found`,
+with the found records in `sources`, and the reservation is counted. Do not open it to the public in this state.
 
 - **Request** `POST /functions/v1/ask` `{ "question": "..." }` (at most 4 KB, question 1..500 characters).
   **Response**: `AskResponse` of the shared UI catalog, always with `quota { user_remaining, user_limit,
-  global_exhausted, resets_at }`; status `user_limit_reached`, `global_limit_reached` or (for now) `ai_unavailable`.
-  Errors are generic (`400/403/405/413/503`); an invalid request counts nothing.
+  global_exhausted, resets_at }`; status `user_limit_reached`, `global_limit_reached`, (for now) `not_found`, or
+  `ai_unavailable` when retrieval fails after the reservation. Errors before a reservation are generic
+  (`400/403/405/413/503`); an invalid request counts nothing.
 - **Quota**: 20 questions per user and 150 answers in total per UTC day (temporary; only in `_shared/ai.config.ts` →
   `ask.quota`). `ask_quota_reserve` (service role only, migration `20261204130000`) checks and counts both in one
   transaction under an advisory lock, before anything costs provider quota; nothing is refunded. A limit that is already
@@ -322,10 +323,24 @@ the response contract. There is **no retrieval and no LLM yet**: a question that
   not answer, `ask` answers `503` and calls nothing. There is no per-minute limit (owner decision).
 - **Gate**: shared with `search` (`_shared/edge.ts`, `_shared/gate.ts`): allowed origins + `ALLOWED_ORIGINS`, body cap,
   user = HMAC of the trusted client-IP header (`HMAC_SECRET`); requests without it share one subject, so one quota.
+- **Retrieval** (`ask/retrieval.ts`, settings in `ai.config.ts` → `ask.retrieval`):
+  1. query vector through the same cache and circuit breaker as `search` (`_shared/query-vector.ts`), but the budget of
+     `ask`: `ask_embedding_reserve` spends the 300 embeddings per day that `search` leaves free (`embed_ask_day`, 40 per
+     minute). No vector (budget, provider trouble): full-text + trigram only;
+  2. `search_documents` with server-built arguments, `exclude_low_info`, top 15;
+  3. `ask_context` (service role only): the records with their text, the previous and next transcript fragment of the
+     same video, and **published** disputes linked to a found record. Anonymous visibility applies (hidden sources,
+     videos and documents never leave the database); the internal `context` notes are not returned;
+  4. records with identical text (`content_hash`) are one context block citing all of them; a record without an `https`
+     link is dropped, since nothing could cite it;
+  5. entity hints: variety / rootstock / product / term names of the `synonyms` table found in the question.
+  `sources` lists the found records only; a neighbouring fragment becomes a source when the model cites it (PR 11).
+  The log has counts only.
 - **Deno**: `supabase/functions/ask/deno.json` maps `zod` to `npm:zod@4.6.7` (checked with `deno check` and `deno run`
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
-- **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run` → `db push` → deploy with
-  `--no-verify-jwt`. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+- **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
+  → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, optional `ALLOWED_ORIGINS`).
+  `20261204130000` (quota) is applied; `20261204140000` (retrieval) is not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ## UI block catalog (shared by `ask` and the web app)
 
