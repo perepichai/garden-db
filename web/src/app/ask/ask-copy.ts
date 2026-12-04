@@ -78,7 +78,10 @@ export const missingLine = (labels: readonly string[]): string =>
 export const DISPUTED = 'Джерела кажуть різне:';
 
 /** A settled dispute: never worded as an open conflict. */
-export const CLARIFIED = { resolved: 'Уточнено автором:', conditional: 'Залежить від умов:' } as const;
+export const CLARIFIED = {
+  resolved: 'Уточнено автором:',
+  conditional: 'Залежить від умов:',
+} as const;
 
 /**
  * Under a disputes block: «Відкрийте обидва джерела й вирішіть самі.» The number is of DIFFERENT sources cited by the

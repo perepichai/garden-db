@@ -182,7 +182,9 @@ describe('AnswerView clarifications', () => {
     const id = base.sources[0].id;
     const { el, openChip, sheet, chips } = await render({
       ...base,
-      clarifications: [{ dispute_id: 1, status: 'resolved', text: 'Уточнене значення', source_ids: [id] }],
+      clarifications: [
+        { dispute_id: 1, status: 'resolved', text: 'Уточнене значення', source_ids: [id] },
+      ],
     });
     const box = el.querySelector('[data-testid="clarification"]')!;
     expect(box.textContent).toContain('Уточнено автором:');

@@ -46,7 +46,10 @@ export class AnswerView extends AnswerContext {
 
   /** The sheet lists the records of the clarification line, like a claim's. */
   protected showClarification(x: Clarification, trigger: HTMLElement): void {
-    this.showSources({ id: `clarification-${x.dispute_id}`, text: x.text, source_ids: x.source_ids }, trigger);
+    this.showSources(
+      { id: `clarification-${x.dispute_id}`, text: x.text, source_ids: x.source_ids },
+      trigger,
+    );
   }
 
   /** Focus goes back to the chip that opened the sheet. */
