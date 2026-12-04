@@ -15,7 +15,7 @@
         <p class="text-sm text-muted">Шукаю в базі…</p>
       } @else if (cards().length === 0) {
         <p class="text-sm text-muted">
-          Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.
+          Нічого не знайдено. Спробуйте інші слова{{ withFilters() ? ' або зніміть фільтри' : '' }}.
         </p>
       } @else {
         @if (degraded()) {
@@ -78,7 +78,7 @@
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="original-link"
-                    >Оригінал на YouTube ↗</a
+                    >Відкрити оригінал ↗</a
                   >
                 </footer>
               }

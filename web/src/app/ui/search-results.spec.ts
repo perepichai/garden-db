@@ -61,6 +61,22 @@ describe('SearchResults', () => {
     expect(el(f).querySelector('footer')).toBeNull();
   });
 
+  it('uses source-neutral copy: «Відкрити оригінал», no source name', async () => {
+    const f = await render({ response: reply([row(1)]) });
+    expect(el(f).querySelector('[data-testid="original-link"]')?.textContent).toContain(
+      'Відкрити оригінал',
+    );
+    expect(el(f).textContent).not.toContain('YouTube');
+  });
+
+  it('suggests removing filters only when the caller shows them', async () => {
+    const plain = await render({ response: reply([]) });
+    expect(el(plain).textContent).toContain('Нічого не знайдено. Спробуйте інші слова.');
+    expect(el(plain).textContent).not.toContain('фільтри');
+    const filtered = await render({ response: reply([]), withFilters: true });
+    expect(el(filtered).textContent).toContain('або зніміть фільтри');
+  });
+
   it('shows the loading text before the first reply', async () => {
     const f = await render({ loading: true });
     expect(el(f).textContent).toContain('Шукаю в базі');
@@ -97,7 +113,16 @@ describe('SearchResults', () => {
     expect(more).toBe(1);
     expect(el(full).textContent).toContain('Знайдено: 20+');
 
+    const short = await render({ response: reply(page.slice(0, 7)), limit: 20 });
+    expect(el(short).textContent).not.toContain('Показати більше');
+  });
+
+  it('hides «Показати більше» at the cap even for a full page (maxPageSize)', async () => {
+    const page = Array.from({ length: 50 }, (_, i) => row(i + 1));
     const capped = await render({ response: reply(page), limit: 50 });
+    expect(el(capped).querySelectorAll('[data-testid="card"]')).toHaveLength(50);
     expect(el(capped).textContent).not.toContain('Показати більше');
+    expect(el(capped).textContent).toContain('Знайдено: 50');
+    expect(el(capped).textContent).not.toContain('Знайдено: 50+');
   });
 });

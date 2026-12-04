@@ -42,6 +42,7 @@ describe('AboutPage', () => {
   });
 
   it('keeps the correction/removal contact section (the only takedown channel)', async () => {
+    // ?report= is kept ON PURPOSE: the old card link sent it; the page must ignore it now (no record-id notice).
     const el = await open('/about?report=382', () => of([source]));
     expect(el.querySelector('#contact')?.textContent).toContain('Виправлення та вилучення');
     expect(el.textContent).not.toContain('запис №');

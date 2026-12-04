@@ -7,7 +7,8 @@ import { SearchResponse } from '../core/search.model';
 /**
  * The results list of the `search` gate: cards, the «degraded» note, 429 and «база недоступна» messages, «Показати
  * більше». Presentational: the caller owns the request (one request gives rows + facets on the search page; the AI
- * page reuses this list as the fallback search, without facets).
+ * page reuses this list as the fallback search, without facets). Source-neutral: no source names in the copy
+ * (sources are data, not code).
  */
 @Component({
   selector: 'gdb-search-results',
@@ -21,6 +22,8 @@ export class SearchResults {
   readonly error = input<unknown>();
   /** The requested page size: «Показати більше» appears while a full page came back and the cap is not reached. */
   readonly limit = input<number>(appConfig.pageSize);
+  /** The caller shows filters (the search page): the empty-result hint then also suggests removing them. */
+  readonly withFilters = input(false);
 
   readonly retry = output();
   readonly loadMore = output();

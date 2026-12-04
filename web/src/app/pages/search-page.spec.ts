@@ -98,6 +98,11 @@ describe('SearchPage', () => {
       '[data-testid="facets"] input[type=checkbox]',
     );
     expect(box?.checked).toBe(true);
+    const layout = (h.routeNativeElement as HTMLElement).querySelector(
+      '[data-testid="results-layout"]',
+    );
+    // two columns come from md:has-[>aside]: the facets must be a direct child of the layout
+    expect(layout?.querySelector(':scope > aside')).not.toBeNull();
   });
 
   it('shows the friendly message when the database is unavailable', async () => {
@@ -138,6 +143,8 @@ describe('SearchPage', () => {
     );
     expect(el.textContent).not.toContain('База тимчасово недоступна');
     expect(el.querySelector('[data-testid="facets"]')).toBeNull();
+    const layout = el.querySelector('[data-testid="results-layout"]');
+    expect(layout?.querySelector(':scope > aside')).toBeNull();
   });
 
   it('retries the search from the error message', async () => {
@@ -162,6 +169,8 @@ describe('SearchPage', () => {
 
   it('shows an empty-result message', async () => {
     const h = await open('/?q=zzz', fakeApi({ search: () => of(reply({ rows: [], facets: [] })) }));
-    expect((h.routeNativeElement as HTMLElement).textContent).toContain('Нічого не знайдено');
+    expect((h.routeNativeElement as HTMLElement).textContent).toContain(
+      'Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.',
+    );
   });
 });

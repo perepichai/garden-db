@@ -60,8 +60,12 @@
     </section>
   }
 } @else {
-  <!-- Two columns only while the facets are shown (they are hidden on a request error). -->
-  <div class="mt-4 grid gap-4 md:items-start md:has-[>aside]:grid-cols-[17rem_1fr]">
+  <!-- Two columns only while the facets (aside) are shown; they are hidden on a request error. A CSS :has() variant,
+       not a [class] binding: the binding pulled Angular's class-map runtime into the initial bundle (+1.7 KB). -->
+  <div
+    class="mt-4 grid gap-4 md:items-start md:has-[>aside]:grid-cols-[17rem_1fr]"
+    data-testid="results-layout"
+  >
     @if (!results.error()) {
       <aside
         class="rounded-card border border-line bg-surface px-3.5 py-2"
@@ -113,6 +117,7 @@
       [loading]="results.isLoading()"
       [error]="results.error()"
       [limit]="limit()"
+      [withFilters]="true"
       (retry)="retry()"
       (loadMore)="moreResults()"
     />
