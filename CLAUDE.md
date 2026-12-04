@@ -119,18 +119,161 @@ File names are in English. Column headers are Russian, exactly as exported from 
 ## Stage 5. UI
 
 - A neutral site and domain name, NOT tied to any source name and not to a single crop (suggest 3–5).
-- Home: search + «Запитати AI», example questions, chips for crops, varieties and topics.
-- Every result card has a small «Повідомити про проблему / прибрати» link that pre-fills the record ID in the takedown contact. Re-check the residual privacy risk before the FIRST public deploy.
+- Home: the AI question page at `#/` — see «Agentic UI v1» below. The search UI stays at `#/search` (unlinked from navigation) and is reused as the fallback search.
+- No per-card takedown link (owner decision 2026-12-04): the correction/removal contact is a private channel on «Про проєкт» only (pre-deploy checklist: a separate project mailbox). Re-check the residual privacy risk before the FIRST public deploy.
 - Pages: crop, variety, topic, source (description + its materials), media item (fragments + answers), «Про проєкт».
-- AI limit on the site:
-  - all numbers below come from the quota state returned by `ask` / the config (`user_limit`, `user_remaining`), never from literals in the UI; `{limit}` = per-user daily limit (currently 20, temporary);
-  - under the «Запитати AI» field a short hint: «до {limit} питань на добу; пошук і сторінки — без обмежень»;
-  - a counter is always visible next to the field: «Залишилось {remaining} з {limit} питань сьогодні»; updated after every answer; highlighted when ≤ 2;
-  - user_limit_reached → «Ви використали {limit} питань на сьогодні. Ліміт оновиться о HH:MM. Пошук по базі доступний без обмежень», the send button is disabled;
-  - global_limit_reached → «AI-відповіді на сьогодні вичерпано для всіх користувачів. Оновлення о HH:MM. Пошук доступний»;
-  - the reset time is shown in the browser's time zone (from resets_at).
+- AI limit on the site: texts as in «Agentic UI v1» → «UI copy» (plain language). All numbers come ONLY from the quota state returned by `ask` (`user_limit`, `user_remaining`), never from literals in the UI; the reset time is shown in the browser's time zone (from `resets_at`).
 - «Про проєкт» page: an unofficial aggregator not affiliated with any of the listed sources; the list of sources is rendered from the sources table (name, link, attribution_text, collection date); disclaimers (not agronomic advice; experience of specific growers in specific conditions; prices are outdated; AI can be wrong — check the sources); a section about the AI limit (why it exists — free AI services with daily quotas; how many questions; when it resets; search and pages are unlimited); AI questions are sent to Google/Groq, and free tiers may use data to improve their services; contact for correction or removal requests.
 - Optional: Supabase Storage for diagrams (SVG: UFO, KGB, slender spindle, planting scheme), linked to documents/summaries. Videos — only the official YouTube embed or links.
+
+## Agentic UI v1 (AI-first) — owner decisions 2026-12-04
+
+Binding for Stage 3 (`ask`) and Stage 5 (UI). Stage 7 later swaps the transport only (see «Stage 7 mapping»).
+
+### Principle
+The model NEVER generates HTML or free-form UI. It picks blocks from a CLOSED catalog and fills their typed props; every fact in a block is a claim that references database records (`source_ids`). The server (Edge Function `ask`) validates everything; the client re-validates with the same schemas and only renders.
+
+### Product shape
+- The home page (`#/`) is the AI question page: one text field + «Запитати» button. The regular search UI is NOT deleted: route `#/search` stays in the code, unlinked from navigation, and its results list is reused as the **fallback search** component.
+- Fallback search is shown automatically when the answer cannot come from AI: `user_limit_reached`, `global_limit_reached`, `ai_unavailable` (all providers failed / timeout), and on the «Пошукати схожі матеріали» button of `not_found`. This keeps the site useful without AI (progressive enhancement rule still holds).
+- Fallback search calls the existing `search` Edge Function (`Api.search` → `{ rows, facets, vectors, degraded }`) with the same question text and keeps its existing behaviour: `degraded` note, 429 → «Забагато запитів…», database unavailable → «База тимчасово недоступна…». Facets are not shown in the fallback (results only).
+- One question = one independent request (no chat history in v1). Every request goes to the model, greetings and off-topic included (no pre-filter); off-topic → `not_found`.
+- No clarification chips / follow-up suggestions. An ambiguous question is answered on its broadest reasonable reading.
+- No cancel button. Quota is reserved before the LLM call and is not refunded.
+
+### Intent taxonomy (decided by the model)
+The server first detects known entities (varieties, rootstocks, terms) in the question via the `synonyms` table and passes them to the model as hints.
+
+| intent | typical question | default blocks |
+|---|---|---|
+| answer | «чим обробити від вишневої мухи», «калій» | `answer` |
+| variety | «розкажи про Кордію», «Rita S-алелі» | `variety_card` |
+| compare | «Порівняй Summit і Lapins на ВСЛ-2» | `comparison` (+ `variety_card`s if useful) |
+| list | «Які запилювачі для Кордії?» | `value_list` |
+| timing | «коли робити кербовку» | `answer` with `emphasis: 'timing'` (no timeline in v1) |
+| not_found | «як вирощувати манго» / no evidence | `not_found` (always the only block) |
+
+- `disputes` is an add-on block, not an intent: added when a PUBLISHED dispute matches, or when claims from different documents disagree.
+- Uncertain between an intent and `answer` → `answer`. Uncertain between two components → both, within the block limit.
+
+### Response envelope (`ask` → client)
+```ts
+AskResponse = {
+  status: 'ok' | 'not_found' | 'user_limit_reached' | 'global_limit_reached' | 'ai_unavailable';
+  claims: { id: string; text: string; source_ids: number[]; qualifier?: string }[];
+  blocks: Block[];          // 1..config.maxBlocks (start: 3); order chosen by the model
+  sources: SourceRef[];     // built by the SERVER from the DB, never by the model
+  quota: { user_remaining: number; user_limit: number; global_exhausted: boolean; resets_at: string };
+};
+SourceRef = { id: number; source_name: string; doc_type: string; url: string /* https, with timestamp */;
+              date: string | null; date_approx: boolean; media_title: string | null;
+              time: string | null; summary: string /* key_facts, snippet_kind=summary */ };
+```
+- The model returns only `claims` + `blocks` (JSON). Blocks reference claims by id; claims carry `source_ids`. Evidence validation therefore happens in one place.
+- Claim text: plain text, ≤ `config.maxClaimChars`, in the question's language; URLs/HTML/markup stripped (see Design notes). `qualifier` = a condition such as «на ВСЛ-2».
+- Never in the response: commenters' questions, names of private persons, full texts.
+
+### Block catalog (closed)
+| view | props (zod) | notes |
+|---|---|---|
+| `answer` | `{ claim_ids: string[1..8], emphasis?: 'timing' }` | claims as short paragraphs |
+| `variety_card` | `{ crop, variety, attributes: { key, status, claim_ids }[] }` | `crop` = crop slug; `variety` = canonical name from synonyms; `key` ∈ crop's attribute config. **Server adds every missing config attribute as `not_found`** and sends Ukrainian labels, so the client knows nothing crop-specific |
+| `comparison` | `{ crop, subjects: string[2..4], context?: string[], rows: { key? , label?, cells: { subject, status, claim_ids }[] }[] }` | row = config attribute `key`, or a free `label` ≤ 40 chars for non-variety comparisons (rootstocks, practices); the label carries no facts |
+| `value_list` | `{ label, items: { value, claim_ids, status? }[] }` | variety/rootstock values are checked against synonyms server-side |
+| `disputes` | `{ dispute_ids?: number[], topic, positions: { claim_ids }[2..] }` | only published + visible disputes; no verdict |
+| `not_found` | `{ reason: 'out_of_scope' \| 'insufficient' }` | exclusive |
+
+Validation rules (server; the client repeats them):
+- A block failing its schema is dropped; the others stay. Unknown `view` → treated as `answer` if it carries claim ids, else dropped. Zero blocks left → `not_found`.
+- Claim ids must exist; `source_ids` must be in THIS query's retrieved set; claims without valid sources are dropped; blocks left empty are dropped.
+
+### Attribute status (internal only, never shown as a label)
+Statuses `confirmed | conditional | disputed | not_found` stay in the data. The model proposes a status; the server enforces:
+- `not_found` ⇔ 0 valid claims;
+- `conditional` requires a claim with `qualifier`, otherwise → `confirmed`;
+- `disputed` requires a linked published dispute OR ≥ 2 claims from ≥ 2 different documents (different `content_hash`), otherwise → `confirmed`.
+
+UI wording (plain language for non-technical users):
+- confirmed → just the value + source chip;
+- conditional → «[значення], якщо [умова]» + chip;
+- disputed → soft note «Джерела кажуть різне:» with each version + its chip; under a `disputes` block: «Відкрийте обидва джерела й вирішіть самі.»;
+- not_found attributes are collapsed into one line at the bottom of the card: «Немає даних про: плід, S-алелі, урожайність.»
+
+### Sources in the UI
+- Every claim ends with a small violet **source chip** (document icon + «джерело» / «2 джерела» / «5 джерел», Ukrainian plurals via `Intl.PluralRules('uk')`). No bare numbers.
+- Tap → one page-level sheet «Звідки це» (bottom sheet on mobile, popover ≥ md) listing the claim's sources: media title, source name, date (≈), «Коротко:» + summary (original language), button «Дивитися з 12:34» / «Відкрити на YouTube».
+- No per-card «Повідомити про проблему / прибрати» link (owner decision 2026-12-04). The takedown/correction contact lives on «Про проєкт» only (private channel, never public GitHub issues).
+
+### Angular architecture (web/)
+- `supabase/functions/_shared/ui-catalog/`: schemas for `AskResponse`, every block's props, `SourceRef`; view list; placeholder fixtures. Same pattern as `_shared/ai.config.ts` / `gate.config.ts` (no Node/Deno-specific imports), so it is bundled with the function on deploy, unit-tested under Node in `functions-ci`, and imported by `web/` through a tsconfig path mapping. Single source of truth.
+- Validation library: zod 4 (MIT), owner decision 2026-12-04 (confirmed after re-check). Consequences: `functions-ci` gets an install step (`npm ci`, root `package.json`), Deno imports `npm:zod@4`; report the web bundle size before/after in PR 1. One schema gives runtime validation on both sides AND a JSON Schema for the model's structured output (verify what Gemini / Groq accept).
+- `ask/blocks/registry.ts`: `view → { schema, load: () => import(component) }`. A test asserts schema views and registry entries match 1:1.
+- Rendering: `answer-view` → `block-host` per block → `ngComponentOutlet` with the lazily loaded component and `{ props }` inputs. `AnswerContext` (claims and sources by id) is provided by `answer-view` via DI; blocks render claims through a shared `claim` component (text + `source-chip`).
+- Transport behind an interface: `AnswerSource.ask(question): Observable<AnswerEvent>` with events `progress | result | quota | error`. v1 implementations: `FixtureAnswerSource` (dev/tests, no network) and `JsonAnswerSource` (one POST to `ask`). Stage 7 adds `AgUiAnswerSource`; components do not change.
+- State: a signals store `idle | loading | done | limited | error` + response + quota.
+- URL: the question is NOT put in the URL (`#/` stays clean). The last question + answer are kept in `sessionStorage` (try/catch, optional) so a reload restores them without a new request.
+- Security: model text rendered only via interpolation (never `innerHTML`); links through `safeHttpsUrl`; CSP unchanged.
+
+### Streaming
+Unverified model text is never displayed. v1 has no streaming. Later, stream only progress steps («шукаю в джерелах», «знайдено N записів», «складаю відповідь») and whole, server-validated blocks — never token-by-token claims.
+
+### Stage 7 mapping (AG-UI)
+- Each validated block = a frontend tool call named after its view (`show_answer`, `show_variety_card`, `show_comparison`, `show_value_list`, `show_disputes`, `show_not_found`); args = server-validated props. Frontend tool handlers = the same registry.
+- Progress = `STEP_STARTED` / `STEP_FINISHED`; claims, sources and quota = state events.
+- `apply_search_filters` (optional) = open the fallback search with filters. `show_sources` is dropped (sources arrive with claims).
+
+### UI copy (Ukrainian)
+- Field placeholder: «Напишіть питання своїми словами»; button «Запитати» with the AI sparkle icon.
+- Quota hint: «Сьогодні ще N питань» (numbers ONLY from `quota`, plural forms via `Intl.PluralRules`).
+- Loading: «Шукаю відповідь у джерелах…».
+- `user_limit_reached`: «Питання на сьогодні закінчились. Нові будуть о HH:MM. А поки ось матеріали за вашим запитом.» (time from `resets_at`, browser time zone).
+- `global_limit_reached`: «Сьогодні AI-відповіді закінчились для всіх. Нові будуть о HH:MM. А поки ось матеріали за вашим запитом.»
+- `ai_unavailable`: «Зараз не вдалося отримати відповідь. Ось матеріали за вашим запитом.»
+- `not_found`: «На жаль, у нашій базі про це нічого немає» / «Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.» / button «Пошукати схожі матеріали».
+- Under an answer: «Не те, що шукали? Спробуйте запитати інакше.»
+
+### Design tokens
+Add to `@theme inline` in `web/src/styles.css` (light + dark): `ai` / `ai-contrast` (blue, AI actions only), `src` / `src-bg` / `src-line` (violet, source chips), `note` / `note-line` (soft amber, «Джерела кажуть різне»), `scrim`. Components use role names only. Colors are provisional: a separate design pass (palette variants, typography, site name, logo) happens before the first public deploy. The sparkle icon is an own inline SVG (no icon package).
+
+### Config (no hardcoding)
+`maxBlocks` (3), `maxClaimChars`, `maxClaimsPerAnswer`, per-crop attribute keys + Ukrainian labels, per-user and global AI limits (currently 20 / 150 per UTC day — temporary). AI limits go into `supabase/functions/_shared/ai.config.ts` (new `ask` section), next to the embedding settings.
+
+### `ask` reuses the search gate (do not duplicate)
+- `gate.ts`: `clientSubject` (trusted `cf-connecting-ip`, IPv6 /64, `no-ip` subject), `hmacHex`, `corsHeaders` (+ `ALLOWED_ORIGINS` secret), `normalizeQuery`. Same 4 KB body cap and 500-char question cap.
+- Handler shape: `createHandler(deps)` with injected `fetch`/`log`/env, unit-tested under Node like `search/handler.ts`; logs only event codes and counts.
+- Quota: counters in the existing `rate_limits` table (new buckets, e.g. `ask_user_day` per HMAC subject and `ask_global_day` with subject `*`), reserved atomically BEFORE any LLM call by a new service-role-only RPC.
+- Query vector: the existing `query_embedding_cache` and embedding budget. `ask` spends the 300 embeddings reserved for it and writes the `embed_ask_day` counter (a new reserve RPC or a parameter of `gate_embedding_reserve`); on budget/provider trouble it falls back to FTS + trigram like `search`.
+- Retrieval: `search_documents` with the service role and server-built arguments (never the client's JSON, never `options`).
+
+### PR plan (branch → PR → owner squash-merges; Claude never merges)
+
+Two independent tracks. Frontend PRs work against fixtures (no AI keys, no quota). Backend PRs are no longer blocked: security phases A–D are done, re-review found 0 critical, all 1,158 documents have v2 vectors, the `search` gate is live. Public deploy still waits for the pre-deploy checklist.
+
+#### Track A — frontend (`web/`)
+
+| # | branch | scope |
+|---|---|---|
+| 0 | `docs/agentic-ui-v1` | this section + amendments; no code |
+| 1 | `feat/ui-catalog-schemas` | `supabase/functions/_shared/ui-catalog/`: schemas + placeholder fixtures + tests (in `functions-ci`); web path mapping + one web test importing them. zod 4: check the license, add the `functions-ci` install step, report bundle size before/after |
+| 2 | `feat/web-tokens-icons` | tokens `ai`, `src`, `note`, `scrim`; `.block-card`, `.src-chip`, `.note`, `.btn-ask`; sparkle icon (own SVG) |
+| 3 | `refactor/web-search-results` | extract `search-results` from `search-page` on the current gate API (rows, degraded note, 429, unavailable), no behavior change; remove the takedown link from cards; narrow `snippet_kind` |
+| 4 | `feat/web-ask-page` | `AnswerSource` + `FixtureAnswerSource`, signals store, `ask-page` at `#/`, `search-page` moved to `#/search` (unlinked), `ask-form`, quota hint, loading/error/limited states, `sessionStorage` restore |
+| 5 | `feat/web-claims-sources` | `AnswerContext`, `claim`, `source-chip` (uk plurals), `sources-sheet` |
+| 6 | `feat/web-block-registry` | registry + `block-host` (`ngComponentOutlet`, lazy) + `answer`, `not_found`; registry↔schema test |
+| 7 | `feat/web-blocks-structured` | `comparison`, `variety_card`, `value_list`, `disputes` |
+| 8 | `feat/web-fallback-search` | fallback wiring: limits, `ai_unavailable`, not_found button |
+
+#### Track B — Edge Function `ask` (can start in parallel after PR 1)
+
+| # | branch | scope |
+|---|---|---|
+| 9 | `feat/ask-quota` | migration: quota buckets in `rate_limits` + atomic reserve RPC (service role only, explicit grants); `ai.config.ts` `ask` section; `ask` skeleton on `gate.ts` helpers (origin, IP→HMAC, body/question caps) returning quota + `ai_unavailable` stub; Node unit tests. Migration only after merge (backup + dry run); deploy only with OK |
+| 10 | `feat/ask-retrieval` | entity hints from `synonyms`; query vector through the shared cache/budget (`embed_ask_day`); `search_documents` top 12–15 + neighbouring fragments; published disputes only; returns `sources` and `not_found`, still no LLM |
+| 11 | `feat/ask-llm` | prompt (sources as delimited data), structured output, Gemini → Groq, server validation with shared schemas + status rules + claim/source checks, text stripping, `name_flag`, `ai_log`. Verify Gemini/Groq free-tier limits for the generation models first |
+| 12 | `feat/web-json-answer-source` | `JsonAnswerSource` → real `ask`, chosen by config; `allowedOrigins` / `ALLOWED_ORIGINS` for the site |
+| 13 | `test/agentic-ui-quality` | `eval/ask-queries.json`: ≥ 1 question per intent + the Stage 6 AI checks; manual run (spends free quota); bundle size report |
+
+After PR 13: separate design pass → pre-deploy checklist → first public deploy only with the owner's explicit OK.
 
 ## Stage 6. Quality checks
 
@@ -146,7 +289,7 @@ File names are in English. Column headers are Russian, exactly as exported from 
 - MIT packages only: @copilotkit/angular, @ag-ui/client, @ag-ui/core (+ peer dependencies). NO Copilot Cloud, NO CopilotKit keys or paid plans, NO separate Node server: connect via selfManagedAgents.
 - `ask` becomes AG-UI compatible (RunAgentInput → AG-UI events over SSE). All Stage 3 rules (quotas, quota state, evidence validation, providers) still apply; only verified claims are shown.
 - Prototype first: do the @ag-ui/* packages work in Supabase Edge Runtime (Deno)? If not — emit AG-UI events manually and explain the decision.
-- Frontend tools: show_sources(ids[]), show_variety_card(crop, variety), compare_varieties(crop, varieties[]), apply_search_filters(filters). Only these tools and only data from the database; arguments are validated (zod).
+- Frontend tools: one per block view — show_answer, show_variety_card, show_comparison, show_value_list, show_disputes, show_not_found (args = server-validated block props), plus optional apply_search_filters(filters) (opens the fallback search); see «Agentic UI v1» → «Stage 7 mapping». Only these tools and only data from the database; arguments are validated (zod).
 - UI: chat as a side panel/page; the site works without the chat; streaming, «шукаю в базі…», «зупинити»; counter and limit messages — as in Stage 5.
 - Checks: «Порівняй Summit і Lapins на ВСЛ-2», «Покажи все про калій», «Покажи пізні сорти черешні без розтріскування», an off-topic question; report bundle size before/after.
 
@@ -179,7 +322,8 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
 
 ### Frontend
 - XSS: HTML-escape the snippet FIRST, then convert the highlight sentinels (U+E000/U+E001) to `<mark>` pair-aware (an unmatched sentinel is dropped). Links are `https:` only. A strict CSP via `<meta>` (GitHub Pages sends no headers).
-- Every result card has the takedown link «Повідомити про проблему / прибрати» prefilled with the record id.
+- No per-card takedown link (owner decision 2026-12-04); the takedown contact lives on «Про проєкт» only (see below).
+- Model text is rendered only via interpolation (never `innerHTML`); links through `safeHttpsUrl`.
 
 ### Takedown and hiding
 - Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».
