@@ -2,8 +2,9 @@ import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { fixtures } from '@ui-catalog/fixtures';
 import type { AskResponse } from '@ui-catalog/schemas';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnswerView } from './answer-view';
+import { blockRegistry } from './blocks/registry';
 
 // jsdom has no modal <dialog>: a minimal stand-in with the same open / close event behaviour.
 beforeAll(() => {
@@ -130,5 +131,40 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
     const idA = a.getAttribute('aria-labelledby');
     expect(a.querySelector('h2')?.id).toBe(idA);
     expect(idA).not.toBe(b.getAttribute('aria-labelledby'));
+  });
+
+  it('renders each block through its registry component', async () => {
+    const { el } = await render(fixtures.disputes as AskResponse);
+    const views = [...el.querySelectorAll('[data-view]')].map((b) => b.getAttribute('data-view'));
+    expect(views).toEqual(fixtures.disputes.blocks.map((b) => b.view));
+  });
+
+  it('shows a timing answer like any answer (no «Коли» label)', async () => {
+    const { el } = await render(fixtures.timing as AskResponse);
+    const block = el.querySelector('[data-view="answer"]');
+    expect(block?.getAttribute('data-emphasis')).toBe('timing');
+    expect(block?.textContent).not.toContain('Коли');
+    expect(block?.querySelectorAll('[data-testid="claim"]')).toHaveLength(1);
+  });
+
+  it('not_found: only the honest text, no chips and no search button', async () => {
+    const { el } = await render(fixtures.not_found as AskResponse);
+    const box = el.querySelector('[data-testid="not-found"]');
+    expect(box?.textContent).toContain('На жаль, у нашій базі про це нічого немає');
+    expect(box?.querySelector('[data-testid="source-chip"]')).toBeNull();
+    expect(box?.querySelector('button, a')).toBeNull();
+  });
+
+  it('a block whose component fails to load shows a short notice, the others stay', async () => {
+    const spy = vi.spyOn(blockRegistry.answer, 'load').mockRejectedValue(new Error('chunk'));
+    try {
+      const { el } = await render(fixtures.disputes as AskResponse);
+      expect(el.querySelector('[data-testid="block-failed"]')?.textContent).toContain(
+        'Не вдалося показати частину відповіді',
+      );
+      expect(el.querySelector('[data-view="disputes"]')).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

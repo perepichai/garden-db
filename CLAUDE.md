@@ -135,7 +135,7 @@ The model NEVER generates HTML or free-form UI. It picks blocks from a CLOSED ca
 
 ### Product shape
 - The home page (`#/`) is the AI question page: one text field + «Запитати» button. The regular search UI is NOT deleted: route `#/search` stays in the code, unlinked from navigation, and its results list is reused as the **fallback search** component.
-- Fallback search is shown automatically when the answer cannot come from AI: `user_limit_reached`, `global_limit_reached`, `ai_unavailable` (all providers failed / timeout), and on the «Пошукати схожі матеріали» button of `not_found`. This keeps the site useful without AI (progressive enhancement rule still holds).
+- Fallback search is shown automatically when the answer cannot come from AI: `user_limit_reached`, `global_limit_reached`, `ai_unavailable` (all providers failed / timeout). `not_found` shows only its text: no search button and no fallback (owner decision 2026-12-04). This keeps the site useful without AI (progressive enhancement rule still holds).
 - Fallback search calls the existing `search` Edge Function (`Api.search` → `{ rows, facets, vectors, degraded }`) with the same question text and keeps its existing behaviour: `degraded` note, 429 → «Забагато запитів…», database unavailable → «База тимчасово недоступна…». Facets are not shown in the fallback (results only).
 - One question = one independent request (no chat history in v1). Every request goes to the model, greetings and off-topic included (no pre-filter); off-topic → `not_found`.
 - No clarification chips / follow-up suggestions. An ambiguous question is answered on its broadest reasonable reading.
@@ -150,7 +150,7 @@ The server first detects known entities (varieties, rootstocks, terms) in the qu
 | variety | «розкажи про Кордію», «Rita S-алелі» | `variety_card` |
 | compare | «Порівняй Summit і Lapins на ВСЛ-2» | `comparison` (+ `variety_card`s if useful) |
 | list | «Які запилювачі для Кордії?» | `value_list` |
-| timing | «коли робити кербовку» | `answer` with `emphasis: 'timing'` (no timeline in v1) |
+| timing | «коли робити кербовку» | `answer` with `emphasis: 'timing'` (no timeline and no visual difference in v1: no «Коли» label, owner decision 2026-12-04) |
 | not_found | «як вирощувати манго» / no evidence | `not_found` (always the only block) |
 
 - `disputes` is an add-on block, not an intent: added when a PUBLISHED dispute matches, or when claims from different documents disagree.
@@ -230,8 +230,8 @@ Unverified model text is never displayed. v1 has no streaming. Later, stream onl
 - `user_limit_reached`: «Питання на сьогодні закінчились. Нові будуть о HH:MM. А поки ось матеріали за вашим запитом.» (time from `resets_at`, browser time zone).
 - `global_limit_reached`: «Сьогодні AI-відповіді закінчились для всіх. Нові будуть о HH:MM. А поки ось матеріали за вашим запитом.»
 - `ai_unavailable`: «Зараз не вдалося отримати відповідь. Ось матеріали за вашим запитом.»
-- `not_found`: «На жаль, у нашій базі про це нічого немає» / «Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.» / button «Пошукати схожі матеріали».
-- Under an answer: «Не те, що шукали? Спробуйте запитати інакше.»
+- `not_found`: «На жаль, у нашій базі про це нічого немає» / «Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.» (no button).
+- Nothing under an answer (owner decision 2026-12-04: no «Не те, що шукали?» line).
 
 ### Design tokens
 Add to `@theme inline` in `web/src/styles.css` (light + dark): `ai` / `ai-contrast` (blue, AI actions only), `src` / `src-bg` / `src-line` (violet, source chips), `note` / `note-line` (soft amber, «Джерела кажуть різне»), `scrim`. Components use role names only. Colors are provisional: a separate design pass (palette variants, typography, site name, logo) happens before the first public deploy. The sparkle icon is an own inline SVG (no icon package).
@@ -262,7 +262,7 @@ Two independent tracks. Frontend PRs work against fixtures (no AI keys, no quota
 | 5 | `feat/web-claims-sources` | `AnswerContext`, `claim`, `source-chip` (uk plurals), `sources-sheet` |
 | 6 | `feat/web-block-registry` | registry + `block-host` (`ngComponentOutlet`, lazy) + `answer`, `not_found`; registry↔schema test |
 | 7 | `feat/web-blocks-structured` | `comparison`, `variety_card`, `value_list`, `disputes` |
-| 8 | `feat/web-fallback-search` | fallback wiring: limits, `ai_unavailable`, not_found button |
+| 8 | `feat/web-fallback-search` | fallback wiring: limits, `ai_unavailable` (not_found has no fallback) |
 
 #### Track B — Edge Function `ask` (can start in parallel after PR 1)
 

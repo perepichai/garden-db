@@ -1,6 +1,5 @@
 import { Component, computed, inject, linkedSignal } from '@angular/core';
 import { FormField, form, maxLength, submit } from '@angular/forms/signals';
-import { RouterLink } from '@angular/router';
 import { IconSparkle } from '../ui/icon-sparkle';
 import { answerSourceProviders } from './answer-source.provider';
 import { GLOBAL_LIMIT, USER_LIMIT, quotaHint, resetTime } from './ask-copy';
@@ -13,7 +12,7 @@ import { AnswerView } from './answer-view';
  */
 @Component({
   selector: 'gdb-ask-page',
-  imports: [FormField, RouterLink, IconSparkle, AnswerView],
+  imports: [FormField, IconSparkle, AnswerView],
   providers: [answerSourceProviders, AskStore],
   templateUrl: './ask-page.html',
 })
@@ -39,9 +38,6 @@ export class AskPage {
     const time = resetTime(r.quota.resets_at);
     return r.status === 'global_limit_reached' ? GLOBAL_LIMIT(time) : USER_LIMIT(time);
   });
-  protected readonly notFound = computed(
-    () => this.store.response()?.blocks.some((b) => b.view === 'not_found') ?? false,
-  );
 
   protected onSubmit(event: Event): void {
     event.preventDefault();

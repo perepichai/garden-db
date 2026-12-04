@@ -1,24 +1,21 @@
 import { fixtures } from '@ui-catalog/fixtures';
+import type { Block } from '@ui-catalog/schemas';
 import { describe, expect, it } from 'vitest';
-import { previewBlocks } from './answer-preview';
+import { previewBlock } from './answer-preview';
 
-describe('previewBlocks (simple view until the block components)', () => {
-  it('lists the claims of an answer block in order', () => {
-    const [b] = previewBlocks(fixtures.answer);
-    expect(b.view).toBe('answer');
-    expect(b.title).toBeNull();
-    expect(b.claimIds).toEqual(['c1', 'c2']);
-  });
+const first = (blocks: readonly unknown[]) => blocks[0] as Block;
 
-  it('titles structured blocks and collects their claims once', () => {
-    expect(previewBlocks(fixtures.variety_card)[0]).toMatchObject({ title: 'Сорт А' });
-    expect(previewBlocks(fixtures.variety_card)[0].claimIds).toEqual(['c1', 'c2', 'c3', 'c4']);
-    expect(previewBlocks(fixtures.comparison)[0].title).toBe('Сорт А / Сорт Б');
-    expect(previewBlocks(fixtures.value_list)[0].title).toBe('Запилювачі');
-    expect(previewBlocks(fixtures.disputes)[1].title).toBe('Джерела кажуть різне: Тема-заглушка');
-  });
-
-  it('leaves not_found to the page', () => {
-    expect(previewBlocks(fixtures.not_found)).toEqual([]);
+describe('previewBlock (simple card until the structured block components)', () => {
+  it('titles structured blocks and collects their claims once, in order', () => {
+    expect(previewBlock(first(fixtures.variety_card.blocks))).toEqual({
+      view: 'variety_card',
+      title: 'Сорт А',
+      claimIds: ['c1', 'c2', 'c3', 'c4'],
+    });
+    expect(previewBlock(first(fixtures.comparison.blocks)).title).toBe('Сорт А / Сорт Б');
+    expect(previewBlock(first(fixtures.value_list.blocks)).title).toBe('Запилювачі');
+    expect(previewBlock(fixtures.disputes.blocks[1] as Block).title).toBe(
+      'Джерела кажуть різне: Тема-заглушка',
+    );
   });
 });
