@@ -19,6 +19,14 @@ export interface SearchRow {
   snippet_kind: 'summary' | 'excerpt';
 }
 
+/** The reply of the `search` Edge Function. `degraded` = the query vector was not used (full-text + trigram only). */
+export interface SearchResponse {
+  rows: SearchRow[];
+  facets: FacetRow[];
+  vectors: 'cache' | 'fresh' | 'none';
+  degraded: boolean;
+}
+
 export interface FacetRow {
   facet: FacetKey;
   value: string;

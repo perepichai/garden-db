@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Api } from './api';
 import { appConfig } from './config';
-import { DbUnavailableError } from './errors';
+import { DbUnavailableError, RateLimitedError } from './errors';
 import { supabaseInterceptor } from './supabase.interceptor';
 
 describe('Api + supabaseInterceptor', () => {
@@ -23,20 +23,22 @@ describe('Api + supabaseInterceptor', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  it('posts the search with filters mapped to RPC keys and sends the publishable key', async () => {
+  it('posts the search to the Edge Function with filters mapped to its keys and sends the publishable key', async () => {
     const p = firstValueFrom(
       api.search({ q: 'калій', filters: { crop: ['peach'], doc_type: ['answer'] } }, 20),
     );
-    const req = http.expectOne(`${appConfig.supabaseUrl}/rest/v1/rpc/search_documents`);
+    const req = http.expectOne(`${appConfig.supabaseUrl}/functions/v1/search`);
     expect(req.request.method).toBe('POST');
     expect(req.request.headers.get('apikey')).toBe(appConfig.supabasePublishableKey);
     expect(req.request.body).toEqual({
-      query_text: 'калій',
+      action: 'search',
+      q: 'калій',
       filters: { crops: ['peach'], doc_types: ['answer'] },
-      result_limit: 20,
+      limit: 20,
     });
-    req.flush([]);
-    expect(await p).toEqual([]);
+    const reply = { rows: [], facets: [], vectors: 'fresh', degraded: false };
+    req.flush(reply);
+    expect(await p).toEqual(reply);
   });
 
   it('requests explicit columns for sources (select=* is denied by design)', () => {
@@ -48,11 +50,19 @@ describe('Api + supabaseInterceptor', () => {
   });
 
   it('turns any server error into DbUnavailableError', async () => {
-    const p = firstValueFrom(api.facets({ q: 'x', filters: {} }));
+    const p = firstValueFrom(api.search({ q: 'x', filters: {} }, 20));
     http
-      .expectOne((r) => r.url.endsWith('rpc/search_facets'))
+      .expectOne((r) => r.url.endsWith('/functions/v1/search'))
       .flush('boom', { status: 500, statusText: 'x' });
     await expect(p).rejects.toBeInstanceOf(DbUnavailableError);
+  });
+
+  it('turns 429 into RateLimitedError', async () => {
+    const p = firstValueFrom(api.search({ q: 'x', filters: {} }, 20));
+    http
+      .expectOne((r) => r.url.endsWith('/functions/v1/search'))
+      .flush({ error: 'rate_limited' }, { status: 429, statusText: 'Too Many Requests' });
+    await expect(p).rejects.toBeInstanceOf(RateLimitedError);
   });
 
   it('turns a network failure into DbUnavailableError', async () => {

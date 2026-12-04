@@ -6,17 +6,17 @@ import {
   CropRow,
   FACET_PARAMS,
   FacetKey,
-  FacetRow,
-  SearchRow,
+  SearchResponse,
   SearchState,
   SourceRow,
 } from './search.model';
 
-/** Read-only access to the public API (search functions and the explicitly granted columns). */
+/** Read-only access to the public API: the `search` Edge Function (the only public search gate) and the explicitly granted columns. */
 @Service()
 export class Api {
   private readonly http = inject(HttpClient);
   private readonly base = `${appConfig.supabaseUrl}/rest/v1/`;
+  private readonly searchUrl = `${appConfig.supabaseUrl}/functions/v1/search`;
 
   static filtersPayload(state: SearchState): Record<string, string[]> {
     const out: Record<string, string[]> = {};
@@ -27,18 +27,13 @@ export class Api {
     return out;
   }
 
-  search(state: SearchState, limit: number): Observable<SearchRow[]> {
-    return this.http.post<SearchRow[]>(this.base + 'rpc/search_documents', {
-      query_text: state.q,
+  /** One request returns the results AND the facets (one query vector, one rate-limit hit). */
+  search(state: SearchState, limit: number): Observable<SearchResponse> {
+    return this.http.post<SearchResponse>(this.searchUrl, {
+      action: 'search',
+      q: state.q,
       filters: Api.filtersPayload(state),
-      result_limit: limit,
-    });
-  }
-
-  facets(state: SearchState): Observable<FacetRow[]> {
-    return this.http.post<FacetRow[]>(this.base + 'rpc/search_facets', {
-      query_text: state.q,
-      filters: Api.filtersPayload(state),
+      limit,
     });
   }
 

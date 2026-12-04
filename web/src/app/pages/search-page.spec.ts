@@ -4,8 +4,8 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { Observable, of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Api } from '../core/api';
-import { DbUnavailableError } from '../core/errors';
-import { FacetRow, SearchRow } from '../core/search.model';
+import { DbUnavailableError, RateLimitedError } from '../core/errors';
+import { FacetRow, SearchResponse, SearchRow } from '../core/search.model';
 import { SearchPage } from './search-page';
 
 const hit: SearchRow = {
@@ -30,11 +30,16 @@ const hit: SearchRow = {
 };
 const facet: FacetRow = { facet: 'crop', value: 'peach', label: 'Персик', n: 3 };
 
-const fakeApi = (
-  over: Partial<Record<'search' | 'facets' | 'crops', () => Observable<unknown>>> = {},
-) => ({
-  search: vi.fn(over.search ?? (() => of([hit]))),
-  facets: vi.fn(over.facets ?? (() => of([facet]))),
+const reply = (over: Partial<SearchResponse> = {}): SearchResponse => ({
+  rows: [hit],
+  facets: [facet],
+  vectors: 'fresh',
+  degraded: false,
+  ...over,
+});
+
+const fakeApi = (over: Partial<Record<'search' | 'crops', () => Observable<unknown>>> = {}) => ({
+  search: vi.fn(over.search ?? (() => of(reply()))),
   crops: vi.fn(over.crops ?? (() => of([{ slug: 'peach', label_uk: 'Персик' }]))),
 });
 
@@ -104,8 +109,39 @@ describe('SearchPage', () => {
     );
   });
 
+  it('shows a note when the query vector was not used (budget spent)', async () => {
+    const h = await open(
+      '/?q=x',
+      fakeApi({ search: () => of(reply({ vectors: 'none', degraded: true })) }),
+    );
+    const el = h.routeNativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="degraded-note"]')?.textContent).toContain(
+      'Смисловий пошук тимчасово недоступний',
+    );
+    expect(el.querySelectorAll('[data-testid="card"]')).toHaveLength(1);
+  });
+
+  it('does not show that note for a normal answer', async () => {
+    const h = await open('/?q=x', fakeApi());
+    expect(
+      (h.routeNativeElement as HTMLElement).querySelector('[data-testid="degraded-note"]'),
+    ).toBeNull();
+  });
+
+  it('tells the user to wait when the gate rate-limits (429)', async () => {
+    const h = await open(
+      '/?q=x',
+      fakeApi({ search: () => throwError(() => new RateLimitedError()) }),
+    );
+    const el = h.routeNativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="rate-limited"]')?.textContent).toContain(
+      'Забагато запитів',
+    );
+    expect(el.textContent).not.toContain('База тимчасово недоступна');
+  });
+
   it('shows an empty-result message', async () => {
-    const h = await open('/?q=zzz', fakeApi({ search: () => of([]) }));
+    const h = await open('/?q=zzz', fakeApi({ search: () => of(reply({ rows: [], facets: [] })) }));
     expect((h.routeNativeElement as HTMLElement).textContent).toContain('Нічого не знайдено');
   });
 });

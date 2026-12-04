@@ -163,7 +163,7 @@ File names are in English. Column headers are Russian, exactly as exported from 
 
 ## Design notes (security review; record only — apply when building `search`/`ask`/UI)
 
-These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`ask`), Stage 5 (UI) and Stage 7. They are NOT built yet.
+These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`ask`), Stage 5 (UI) and Stage 7. The `search` gate is BUILT (branch feat/search-edge-function: see README «Search gate»); the rest are NOT built yet.
 
 ### Edge Functions: identity, quotas, cost
 - **Client IP** only from the trusted platform header (the one the Supabase gateway sets), never the first value of a client-supplied `X-Forwarded-For`. IPv6 is hashed by its /64 prefix. User = HMAC-SHA256(ip-or-prefix, secret); the raw IP is never stored or logged.
@@ -185,6 +185,6 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
 - Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».
 - Hiding a document/video/source must cascade: duplicates (`duplicate_of`), dispute links, summaries (back to `draft`), and any caches (query-embedding cache, pre-generated summaries). Redactions live in the source config, so a rebuild reapplies them.
 
-### `search` Edge Function (not before the independent review)
+### `search` Edge Function (built; deploy only with the owner's explicit OK)
 - It becomes the ONLY public gate: revoke EXECUTE on `search_documents` / `search_facets` from anon/authenticated and call them with the service role. Measure cold/warm latency and the service-role statement timeout.
 - Query-embedding cache keyed by a hash of the normalized query (no raw query text), with TTL and size cap; per-user cap on NEW embeddings (HMAC(IP)); budget split that reserves quota for «Запитати AI»; automatic fallback to FTS+trigram (with a UI note) when the embedding quota is exhausted. Verify the official free-tier limits and put them in config.

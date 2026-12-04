@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../core/api';
 import { appConfig } from '../core/config';
 import { Card, toCard } from '../core/cards';
+import { RateLimitedError } from '../core/errors';
 import { FACET_ORDER, parseSearchState, toQueryParams } from '../core/search-state';
 import { FACET_PARAMS, FacetRow, SearchState } from '../core/search.model';
 
@@ -47,24 +48,27 @@ export class SearchPage {
     stream: ({ params }) => this.api.search(params.state, params.limit),
   });
 
-  protected readonly facets = rxResource({
-    params: () => (this.hasQuery() ? this.state() : undefined),
-    stream: ({ params }) => this.api.facets(params),
-  });
-
+  /** One request for results + facets. */
   /** One precomputed view-model per result: the template does no work of its own. */
   protected readonly cards = computed<Card[]>(() =>
-    this.results.hasValue() ? this.results.value().map(toCard) : [],
+    this.results.hasValue() ? this.results.value().rows.map(toCard) : [],
   );
   protected readonly canLoadMore = computed(
     () => this.cards().length >= this.limit() && this.limit() < appConfig.maxPageSize,
   );
+  protected readonly rateLimited = computed(() => this.results.error() instanceof RateLimitedError);
   protected readonly unavailable = computed(() =>
-    this.hasQuery() ? this.results.error() !== undefined : this.crops.error() !== undefined,
+    this.hasQuery()
+      ? this.results.error() !== undefined && !this.rateLimited()
+      : this.crops.error() !== undefined,
+  );
+  /** True when the query vector was not used (budget spent or provider trouble): the UI shows a note. */
+  protected readonly degraded = computed(
+    () => this.results.hasValue() && this.results.value().degraded,
   );
 
   protected readonly facetGroups = computed(() => {
-    const all = this.facets.hasValue() ? this.facets.value() : [];
+    const all = this.results.hasValue() ? this.results.value().facets : [];
     const chosen = this.state().filters;
     return FACET_ORDER.map((key) => ({
       key,
@@ -106,7 +110,6 @@ export class SearchPage {
 
   protected retry(): void {
     this.results.reload();
-    this.facets.reload();
     this.crops.reload();
   }
 

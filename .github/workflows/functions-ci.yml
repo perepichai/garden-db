@@ -1,0 +1,22 @@
+name: functions-ci
+
+# Unit tests of the Edge Function `search` (pure TypeScript, run under Node with built-in type stripping; no network,
+# no secrets, no dependencies to install). Only GitHub-owned actions are used; permissions are read-only.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run test:functions
