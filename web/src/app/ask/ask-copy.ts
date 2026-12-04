@@ -32,3 +32,14 @@ export const quotaHint = (q: Quota, timeZone?: string): string => {
   if (q.user_remaining <= 0) return USER_LIMIT(time);
   return `Сьогодні ще ${q.user_remaining} ${questionsWord(q.user_remaining)}`;
 };
+
+const SOURCE_FORMS: Record<string, string> = {
+  one: 'джерело',
+  few: 'джерела',
+  many: 'джерел',
+  other: 'джерела',
+};
+
+/** The source chip label: «джерело» for one, else «2 джерела» / «5 джерел» / «21 джерело». No bare numbers. */
+export const sourcesLabel = (n: number): string =>
+  n === 1 ? 'джерело' : `${n} ${SOURCE_FORMS[plural.select(n)] ?? 'джерела'}`;

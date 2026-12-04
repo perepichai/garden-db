@@ -7,17 +7,12 @@ describe('previewBlocks (simple view until the block components)', () => {
     const [b] = previewBlocks(fixtures.answer);
     expect(b.view).toBe('answer');
     expect(b.title).toBeNull();
-    expect(b.claims.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(b.claimIds).toEqual(['c1', 'c2']);
   });
 
   it('titles structured blocks and collects their claims once', () => {
     expect(previewBlocks(fixtures.variety_card)[0]).toMatchObject({ title: 'Сорт А' });
-    expect(previewBlocks(fixtures.variety_card)[0].claims.map((c) => c.id)).toEqual([
-      'c1',
-      'c2',
-      'c3',
-      'c4',
-    ]);
+    expect(previewBlocks(fixtures.variety_card)[0].claimIds).toEqual(['c1', 'c2', 'c3', 'c4']);
     expect(previewBlocks(fixtures.comparison)[0].title).toBe('Сорт А / Сорт Б');
     expect(previewBlocks(fixtures.value_list)[0].title).toBe('Запилювачі');
     expect(previewBlocks(fixtures.disputes)[1].title).toBe('Джерела кажуть різне: Тема-заглушка');

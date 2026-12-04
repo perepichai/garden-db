@@ -1,0 +1,13 @@
+<div class="grid gap-3">
+  @for (b of blocks(); track $index) {
+    <article class="block-card" data-testid="block" [attr.data-view]="b.view">
+      @if (b.title) {
+        <h2 class="mt-0 text-lg">{{ b.title }}</h2>
+      }
+      @for (id of b.claimIds; track id) {
+        <p class="my-2" data-testid="claim"><gdb-claim [id]="id" /></p>
+      }
+    </article>
+  }
+</div>
+<gdb-sources-sheet [sources]="sheetSources()" (closed)="onSheetClosed()" />

@@ -5,7 +5,7 @@ import { IconSparkle } from '../ui/icon-sparkle';
 import { answerSourceProviders } from './answer-source.provider';
 import { GLOBAL_LIMIT, USER_LIMIT, quotaHint, resetTime } from './ask-copy';
 import { AskStore, MAX_QUESTION_CHARS } from './ask-store';
-import { previewBlocks } from './answer-preview';
+import { AnswerView } from './answer-view';
 
 /**
  * The home page (`#/`): one question → one validated answer (CLAUDE.md «Agentic UI v1»). The question is never put in
@@ -13,7 +13,7 @@ import { previewBlocks } from './answer-preview';
  */
 @Component({
   selector: 'gdb-ask-page',
-  imports: [FormField, RouterLink, IconSparkle],
+  imports: [FormField, RouterLink, IconSparkle, AnswerView],
   providers: [answerSourceProviders, AskStore],
   templateUrl: './ask-page.html',
 })
@@ -42,10 +42,6 @@ export class AskPage {
   protected readonly notFound = computed(
     () => this.store.response()?.blocks.some((b) => b.view === 'not_found') ?? false,
   );
-  protected readonly blocks = computed(() => {
-    const r = this.store.response();
-    return r && this.store.state() === 'done' ? previewBlocks(r) : [];
-  });
 
   protected onSubmit(event: Event): void {
     event.preventDefault();

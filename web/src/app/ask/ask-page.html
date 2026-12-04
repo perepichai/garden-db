@@ -54,23 +54,9 @@
           >
         </div>
       } @else {
-        <div class="grid gap-3">
-          @for (b of blocks(); track $index) {
-            <article class="block-card" data-testid="block" [attr.data-view]="b.view">
-              @if (b.title) {
-                <h2 class="mt-0 text-lg">{{ b.title }}</h2>
-              }
-              @for (c of b.claims; track c.id) {
-                <p class="my-2">
-                  {{ c.text }}
-                  @if (c.qualifier) {
-                    <span class="text-muted">({{ c.qualifier }})</span>
-                  }
-                </p>
-              }
-            </article>
-          }
-        </div>
+        @if (store.response(); as r) {
+          <gdb-answer-view [response]="r" />
+        }
         <p class="mt-4 text-sm text-muted">Не те, що шукали? Спробуйте запитати інакше.</p>
       }
     }
