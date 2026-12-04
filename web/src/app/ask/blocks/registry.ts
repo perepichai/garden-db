@@ -14,11 +14,6 @@ export interface BlockEntry {
 }
 
 const props = (b: Block) => ({ props: b.props });
-// TEMPORARY (until PR 7): the structured views render as the simple preview card, which needs the whole block.
-const preview = {
-  load: () => import('./preview-block').then((m) => m.PreviewBlock),
-  inputs: (b: Block) => ({ block: b }),
-};
 
 export const blockRegistry: Record<View, BlockEntry> = {
   answer: {
@@ -26,10 +21,26 @@ export const blockRegistry: Record<View, BlockEntry> = {
     load: () => import('./answer-block').then((m) => m.AnswerBlock),
     inputs: props,
   },
-  variety_card: { schema: responseBlockSchemas.variety_card, ...preview },
-  comparison: { schema: responseBlockSchemas.comparison, ...preview },
-  value_list: { schema: responseBlockSchemas.value_list, ...preview },
-  disputes: { schema: responseBlockSchemas.disputes, ...preview },
+  variety_card: {
+    schema: responseBlockSchemas.variety_card,
+    load: () => import('./variety-card-block').then((m) => m.VarietyCardBlock),
+    inputs: props,
+  },
+  comparison: {
+    schema: responseBlockSchemas.comparison,
+    load: () => import('./comparison-block').then((m) => m.ComparisonBlock),
+    inputs: props,
+  },
+  value_list: {
+    schema: responseBlockSchemas.value_list,
+    load: () => import('./value-list-block').then((m) => m.ValueListBlock),
+    inputs: props,
+  },
+  disputes: {
+    schema: responseBlockSchemas.disputes,
+    load: () => import('./disputes-block').then((m) => m.DisputesBlock),
+    inputs: props,
+  },
   not_found: {
     schema: responseBlockSchemas.not_found,
     load: () => import('./not-found-block').then((m) => m.NotFoundBlock),

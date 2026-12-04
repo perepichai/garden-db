@@ -43,3 +43,26 @@ const SOURCE_FORMS: Record<string, string> = {
 /** The source chip label: «джерело» for one, else «2 джерела» / «5 джерел» / «21 джерело». No bare numbers. */
 export const sourcesLabel = (n: number): string =>
   n === 1 ? 'джерело' : `${n} ${SOURCE_FORMS[plural.select(n)] ?? 'джерела'}`;
+
+// ---- structured blocks (variety_card, comparison, value_list, disputes) -----------------------------------------------
+
+/** A conditional value: «[значення], якщо [умова]» (the claim's own final period moves after the condition). */
+export const conditionalText = (text: string, qualifier: string): string => {
+  const m = /^(.*?)([.!?…]?)$/su.exec(text.trim());
+  const body = m?.[1] ?? text;
+  return `${body}, якщо ${qualifier.trim()}${m?.[2] || '.'}`;
+};
+
+/** «Плід» → «плід» for a running list; «S-алелі» stays (the second character is not a lowercase letter). */
+export const lowerFirst = (label: string): string =>
+  /^\p{Lu}\p{Ll}/u.test(label) ? label[0].toLocaleLowerCase('uk') + label.slice(1) : label;
+
+/** The one line at the bottom of a variety card: «Немає даних про: плід, S-алелі, урожайність.» */
+export const missingLine = (labels: readonly string[]): string =>
+  `Немає даних про: ${labels.map(lowerFirst).join(', ')}.`;
+
+export const DISPUTED = 'Джерела кажуть різне:';
+
+/** Under a disputes block: «Відкрийте обидва джерела й вирішіть самі.» (with more than two positions: «усі»). */
+export const disputesAdvice = (positions: number): string =>
+  `Відкрийте ${positions === 2 ? 'обидва' : 'усі'} джерела й вирішіть самі.`;

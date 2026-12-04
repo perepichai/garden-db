@@ -121,7 +121,7 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
   it('shows the qualifier of a conditional claim', async () => {
     const { el } = await render(fixtures.variety_card as AskResponse);
     expect(el.querySelectorAll('[data-testid="claim"]')[1].textContent).toContain(
-      '(умова-заглушка)',
+      'Заглушка твердження c2, якщо умова-заглушка.',
     );
   });
 
