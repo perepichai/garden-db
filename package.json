@@ -12,7 +12,8 @@
     "source:embed": "node --env-file=.env scripts/embed.ts",
     "backup": "node scripts/backup.ts",
     "supabase": "supabase",
-    "eval": "node --env-file=.env scripts/eval.ts"
+    "eval": "node --env-file=.env scripts/eval.ts",
+    "test:functions": "node --test supabase/functions/search/search.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

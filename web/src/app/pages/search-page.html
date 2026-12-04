@@ -21,7 +21,12 @@
   </p>
 </section>
 
-@if (unavailable()) {
+@if (rateLimited()) {
+  <div class="notice notice-error mt-4" role="alert" data-testid="rate-limited">
+    <p>Забагато запитів. Зачекайте хвилину і спробуйте ще раз.</p>
+    <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
+  </div>
+} @else if (unavailable()) {
   <div class="notice notice-error mt-4" role="alert">
     <p>База тимчасово недоступна, спробуйте пізніше.</p>
     <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
@@ -113,6 +118,11 @@
             Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.
           </p>
         } @else {
+          @if (degraded()) {
+            <p class="notice mb-2 text-sm" data-testid="degraded-note">
+              Смисловий пошук тимчасово недоступний: показано результати за словами запиту.
+            </p>
+          }
           <p class="text-sm text-muted">
             Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}
           </p>

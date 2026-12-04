@@ -248,6 +248,73 @@ Three candidate fixes, all configurable settings (nothing hardcoded), to be eval
 remaining words ranked as the topic. Earlier single-query experiments (vector weight 0.4 and 0.6, entity weight 0.1 to
 0.3) gave only small or mixed effects, which is why the decision needs the full set.
 
+## Search gate (Edge Function `search`)
+
+The function `supabase/functions/search` is the ONLY public entry to search. `search_documents` and `search_facets`
+are closed to `anon`/`authenticated` (migration `20261204120000`); the function calls them with the service role. It adds
+what the database RPCs cannot: per-user rate limiting, a query-embedding cache, an embedding budget and an automatic
+fallback. All limits live in `supabase/functions/_shared/gate.config.ts` (nothing hardcoded elsewhere).
+
+**Request** (`POST /functions/v1/search`, JSON, at most 4 KB): `{ "action": "search", "q": "...", "filters": {...}, "limit": 20, "facets": true }`
+or `{ "action": "health" }`. Only these fields are read; filters are limited to six known keys, at most 10 values of
+80 safe characters each; `limit` 1..50; `q` 1..500 characters. The server builds the database arguments itself: the
+client's JSON is never forwarded and the privileged `options` argument is never passed.
+
+**Response**: `{ rows, facets, vectors: "cache" | "fresh" | "none", degraded }`. `degraded: true` means the query vector was
+not used (budget spent, per-user cap, provider trouble): results come from full-text + trigram only and the site shows
+the note «Смисловий пошук тимчасово недоступний». Errors are generic (`400/403/413/429/503`), with no internals.
+
+| Protection | How |
+|---|---|
+| Client identity | ONLY the header in `clientIpHeader` (`cf-connecting-ip`, set by the platform's edge); a client `X-Forwarded-For` is never read. IPv6 is reduced to its /64 prefix, IPv4-mapped IPv6 to IPv4. Subject = HMAC-SHA256(address, `HMAC_SECRET`), truncated; the raw address is never stored or logged. No usable header: everybody shares ONE strict `no-ip` subject (fail closed). |
+| Request rate | 30 per minute and 1,000 per day per user (5 / 200 for `no-ip`); atomic fixed windows in `rate_limits` (`gate_take`). `429` with `Retry-After`. |
+| Query-embedding cache | `query_embedding_cache`, key = HMAC of the case-folded normalized query (no query text stored), TTL 14 days, at most 5,000 rows (about 15 MB), least recently used evicted first. A cache hit costs no provider request. |
+| Embedding budget | Reserved atomically under one advisory lock BEFORE any provider call (`gate_embedding_reserve`): per user 20 NEW embeddings per UTC day; global 40 per minute; global search budget 600 per day = daily total 900 minus 300 reserved for «Запитати AI» (the future `ask` writes the `embed_ask_day` counter and shares the total). |
+| Provider trouble | 429/401/403 from the provider trips a 15-minute circuit breaker (no further provider calls); a timeout or 5xx gives the reservation back. In every case the search still answers from full-text + trigram with `degraded: true`. |
+| Logging | Only event codes and counts (`search`, `rate_limited`, `error`, with `vectors`, `rows`, `ms`). Never the query, the address, a key or a request body. |
+| CORS | Allowed origins: `localhost:4200` + the `ALLOWED_ORIGINS` secret (comma-separated; add the public site address before the first public deploy). Other browser origins get `403`. Non-browser clients are still rate limited. |
+
+**Gemini free-tier limits.** Google's official rate-limit page does not publish a per-model table for
+`gemini-embedding-001`. The community-reported free-tier figures (RPM 100, TPM 30k, RPD 1,000) match what this project
+saw (quota exhausted after about 1,200 embedding requests; daily quota resets at midnight Pacific time). They are in
+`gate.config.ts` (`provider`) with a comment. **Verify in Google AI Studio (aistudio.google.com/rate-limit) before the
+first public deploy.** The offline embedding scripts share the same project quota.
+
+**Secrets** (Supabase secrets only, never in the repo): `HMAC_SECRET` (new, random, 32+ bytes), `GEMINI_API_KEY`,
+optional `ALLOWED_ORIGINS`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected by the platform.
+
+**Deploy** (needs the owner's explicit OK; see the plan in the PR): `npx supabase functions deploy search --no-verify-jwt`
+(the project uses publishable keys, which are not JWTs; the function does its own abuse control).
+
+**Verify the address header after the first deploy** (the one assumption that cannot be tested offline): send two
+requests that differ only in a fake `X-Forwarded-For`; both must be counted for the SAME subject, and a request with a fake
+`cf-connecting-ip` must not change it. If the platform does not set the header, change `clientIpHeader` in the config.
+
+**Measured**: database side (service role, warm, 20 results): about 30-80 ms for a typical query, up to about 230 ms for the
+slowest eval query; facets 65-270 ms. The `service_role` has no `statement_timeout` of its own: PostgREST requests inherit
+8 s from the `authenticator` login role (anon 3 s, authenticated 8 s); the SQL session used for admin work has 2 min. The
+function's own backend timeout is 8 s and the provider timeout 4 s. Cold-start and end-to-end latency are measured after
+the first deploy and recorded in the PR.
+
+Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `functions-ci`.
+
+## Pre-deploy checklist (must be done before the first public deploy)
+
+Owner decision (2026-12-04): these items from the security re-review are deferred; nothing is public until each is done.
+
+- [ ] **PII leftovers** (record numbers as in the re-review): 259 (mask the whole address phrase), 207 and 723 (code-like
+  nicknames: cross-check with `question_author` in memory), 622 (context), 350 (owner decides). Then re-scan the corpus
+  (`npm run source:prepare`, PII scan), re-import and re-embed the changed records.
+- [ ] **Repo guard hardening** (`scripts/check-forbidden.mjs`, `repo-guard.yml`): UTF-16 files, key patterns in files with
+  binary-looking names, `password=` patterns, `*.sql` outside `supabase/migrations`, data-like JSON, CI that scans EVERY
+  commit of a pull request (not just the tip), actions pinned to commit SHAs.
+- [ ] **`takedownContact`** set in `web/src/app/core/config.ts` (a dedicated project mailbox, never a public GitHub issue).
+- [ ] **Strict CSP** via `<meta>` in `web/src/index.html` (GitHub Pages sends no headers).
+- [ ] **Licences accepted as build-time only**: `lightningcss` (MPL-2.0) and `caniuse-lite` (CC-BY-4.0) are not shipped in
+  the site bundle; accepted by the owner.
+- [ ] Gemini free-tier limits confirmed in AI Studio and `gate.config.ts` adjusted (see Search gate).
+- [ ] `ALLOWED_ORIGINS` secret set to the public site address; address header behaviour verified (see Search gate).
+
 ## Resuming a paused Supabase project
 
 Free projects are paused after about a week of low activity (a keep-alive GitHub Action prevents this, see below). If the
@@ -262,8 +329,16 @@ site shows "the database is temporarily unavailable":
 Run workflow). It makes two read-only calls with the **public anon/publishable key only** (repository secrets
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`; never `service_role`): a table read and the search function. First manual run:
 success. GitHub disables scheduled workflows after 60 days without repository activity: re-enable it in the Actions tab.
+  After the search gate rollout the second check calls the Edge Function (`action: search`, `q: UFO`, one result, no facets) instead of
+  the closed RPC; its vector is cached for 14 days, so the cost is about one embedding every two weeks.
 
 ## Security and privacy model
+
+- **Closed default privileges (migration `20261204100000`)**: new tables and functions created by the migration role start with NO access for
+  `anon`/`authenticated` (and functions are no longer executable by PUBLIC). Every migration that adds one must grant exactly what is
+  needed (column-level `select` plus an RLS policy, or `execute` for a public gate only). Internal tables (`rate_limits`,
+  `query_embedding_cache`) have RLS on, no policies and no grants; only SECURITY DEFINER functions touch them.
+- **Search is reachable only through the Edge Function `search`** (see "Search gate"); the database RPCs are closed to anon.
 
 - **RLS on every table.** `anon` has **column-level** `SELECT` only: no `text_clean`, `text_original`, `question`,
   `key_facts`, `context`, vectors, `sources.notes`, `sources.permission_status`, `videos.meta`. Hidden documents,
@@ -329,7 +404,8 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
 
 - Embeddings: the daily free quota was observed to run out after roughly 1,200 embedding requests (the API answered
   HTTP 429 with a retry delay of about 13 hours). The official numbers must be confirmed from Google's documentation
-  and then written into `ai.config.ts`. **Test calls count against the same quota.**
+  and then written into `gate.config.ts` (community-reported: RPM 100, TPM 30k, RPD 1,000; daily reset at midnight Pacific).
+  **Test calls count against the same quota.**
 - Supabase Free: 500 MB database, projects pause after about a week of low activity.
 
 ## Decisions log

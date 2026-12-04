@@ -35,10 +35,12 @@ jobs:
           echo "crops read: HTTP ${code}"
           if [ "$code" != "200" ] && [ "$code" != "206" ]; then echo "unexpected status"; head -c 200 /tmp/crops.json; exit 1; fi
 
-          # 2) the public search function (proves the database and the search path are alive)
+          # 2) the public search gate (Edge Function: proves the function, the database and the search path are alive).
+          #    One tiny query; its vector is cached for 14 days, so this costs about one embedding per two weeks.
           code=$(curl -sS -o /tmp/search.json -w '%{http_code}' --max-time 30 -X POST \
             -H "apikey: ${SUPABASE_ANON_KEY}" -H "content-type: application/json" \
-            -d '{"query_text":"UFO","result_limit":1}' "${SUPABASE_URL}/rest/v1/rpc/search_documents")
-          echo "search_documents: HTTP ${code}"
+            -d '{"action":"search","q":"UFO","limit":1,"facets":false}' "${SUPABASE_URL}/functions/v1/search")
+          echo "search function: HTTP ${code}"
           if [ "$code" != "200" ]; then echo "unexpected status"; head -c 200 /tmp/search.json; exit 1; fi
+          grep -q '"rows"' /tmp/search.json || { echo "no rows field in the reply"; exit 1; }
           echo "rows returned: $(grep -o '"id"' /tmp/search.json | wc -l)"
