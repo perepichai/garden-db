@@ -5,7 +5,8 @@ import { ClaimGroup } from './claim-group';
 /**
  * `comparison`: 2–4 subjects side by side, one row per attribute (config key → server label) or free label. A subject
  * without claims in a row shows «—» («немає даних» for screen readers). Shared conditions (`context`, e.g. a rootstock)
- * are a line above the table; they carry no facts. The table scrolls sideways on narrow screens.
+ * are a line above the table; they carry no facts. The table scrolls sideways on narrow screens (the region is
+ * `relative`, so the absolutely positioned sr-only text stays inside it and does not widen the page).
  */
 @Component({
   selector: 'gdb-comparison-block',
@@ -20,7 +21,7 @@ import { ClaimGroup } from './claim-group';
     @if (conditions(); as conditions) {
       <p class="mt-0 mb-2 text-sm text-muted" data-testid="context">Умови: {{ conditions }}</p>
     }
-    <div class="overflow-x-auto" role="region" tabindex="0" [attr.aria-label]="title()">
+    <div class="relative overflow-x-auto" role="region" tabindex="0" [attr.aria-label]="title()">
       <table class="w-full border-collapse text-left align-top">
         <thead>
           <tr>

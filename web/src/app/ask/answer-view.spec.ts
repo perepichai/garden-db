@@ -139,6 +139,13 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
     expect(views).toEqual(fixtures.disputes.blocks.map((b) => b.view));
   });
 
+  // jsdom has no layout: this only guards the class that keeps a wide table from stretching a narrow page.
+  it('lets every block shrink below its content width (min-w-0 on the grid item)', async () => {
+    const { el } = await render(fixtures.comparison as AskResponse);
+    expect(el.querySelector('gdb-block-host')?.classList).toContain('min-w-0');
+    expect(el.querySelector('[role="region"]')?.classList).toContain('relative');
+  });
+
   it('shows a timing answer like any answer (no «Коли» label)', async () => {
     const { el } = await render(fixtures.timing as AskResponse);
     const block = el.querySelector('[data-view="answer"]');
