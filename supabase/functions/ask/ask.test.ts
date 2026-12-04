@@ -15,17 +15,19 @@ const { userPerDay, globalPerDay } = aiConfig.ask.quota;
 interface Options {
   userUsed?: number;
   globalUsed?: number;
-  reply?: () => Response;
+  reply?: () => Response | Promise<Response>;
 }
 
 const setup = (o: Options = {}) => {
   const state = { user: o.userUsed ?? 0, global: o.globalUsed ?? 0 };
   const rpc: { name: string; args: Record<string, unknown> }[] = [];
+  const signals: unknown[] = [];
   const logs: Record<string, unknown>[] = [];
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const name = String(url).split('/rpc/')[1] ?? String(url);
     const args = JSON.parse(String(init.body)) as Record<string, unknown>;
     rpc.push({ name, args });
+    signals.push(init.signal);
     if (o.reply) return o.reply();
     const status = state.global >= Number(args.p_global_day_limit) ? 'global_limit' : state.user >= Number(args.p_user_day_limit) ? 'user_limit' : 'ok';
     if (status === 'ok') {
@@ -41,7 +43,7 @@ const setup = (o: Options = {}) => {
   });
   const post = (body: unknown, headers: Record<string, string> = { 'cf-connecting-ip': '203.0.113.7' }) =>
     handler(new Request('https://x/ask', { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }));
-  return { handler, post, rpc, logs };
+  return { handler, post, rpc, logs, signals };
 };
 
 const read = async (res: Response): Promise<AskResponse> => askResponseSchema.parse(await res.json());
@@ -132,6 +134,27 @@ test('fail closed: backend error or unexpected quota reply = generic 503, no det
     assert.equal(await res.text(), JSON.stringify({ error: 'unavailable' }));
   }
   assert.throws(() => toReservation({ status: 'maybe', user_used: 0, global_used: 0, resets_at: '2026-12-05T00:00:00Z' }));
+});
+
+test('fail closed: a fetch that throws or times out = the same 503, and the call carries a timeout signal', async () => {
+  const failures = [new TypeError('fetch failed: connect ECONNREFUSED'), new DOMException('timed out', 'TimeoutError')];
+  for (const failure of failures) {
+    const t = setup({ reply: () => Promise.reject(failure) });
+    const res = await t.post({ question: 'калій' });
+    assert.equal(res.status, 503);
+    assert.equal(await res.text(), JSON.stringify({ error: 'unavailable' }));
+    assert.ok(t.signals[0] instanceof AbortSignal);
+    assert.deepEqual(t.logs.map((l) => [l.ev, l.kind]), [['error', 'backend']]);
+  }
+});
+
+test('the cap counts the question as typed: NFKC lengthening does not turn it into a 400', async () => {
+  const typed = '№…' + 'я'.repeat(catalogConfig.maxQuestionChars - 2);
+  assert.equal(typed.length, catalogConfig.maxQuestionChars);
+  assert.equal(parseQuestion({ question: `  ${typed}  ` })?.length, catalogConfig.maxQuestionChars + 3);
+  assert.equal((await setup().post({ question: typed })).status, 200);
+  assert.equal(parseQuestion({ question: typed + 'я' }), null);
+  assert.equal(parseQuestion({ question: '…'.repeat(400) }), null); // 1,200 characters after NFKC
 });
 
 test('deno.json maps zod to the same exact version as the root package.json', () => {

@@ -24,19 +24,23 @@ begin
      or p_user_day_limit is null or p_user_day_limit < 0 or p_global_day_limit is null or p_global_day_limit < 0 then
     raise exception 'invalid quota arguments';
   end if;
-  -- one lock for all reservations: parallel requests cannot overshoot either cap (each statement below sees the rows
-  -- committed by the previous holder)
-  perform pg_advisory_xact_lock(hashtext('ask_quota_reserve'));
-  select coalesce(sum(r.count), 0) into u from public.rate_limits r
-   where r.bucket = 'ask_user_day' and r.subject = p_user and r.window_start = day_w;
-  select coalesce(sum(r.count), 0) into g from public.rate_limits r
-   where r.bucket = 'ask_global_day' and r.subject = '*' and r.window_start = day_w;
-  if g >= p_global_day_limit then
-    s := 'global_limit';
-  elsif u >= p_user_day_limit then
-    s := 'user_limit';
-  else
-    s := 'ok';
+  -- Two passes. First WITHOUT the lock: a limit that is already reached is refused at once (counters only grow within a
+  -- day, nothing is refunded, so that answer cannot be undone), and a flood of refused requests does not queue on the
+  -- lock or hold database connections. Then, only if there is room, the same check again under one lock for all
+  -- reservations: parallel requests cannot overshoot either cap (each statement sees the rows committed by the previous
+  -- holder), and the check + increment are one transaction.
+  for pass in 1..2 loop
+    if pass = 2 then
+      perform pg_advisory_xact_lock(hashtext('ask_quota_reserve'));
+    end if;
+    select coalesce(sum(r.count), 0) into u from public.rate_limits r
+     where r.bucket = 'ask_user_day' and r.subject = p_user and r.window_start = day_w;
+    select coalesce(sum(r.count), 0) into g from public.rate_limits r
+     where r.bucket = 'ask_global_day' and r.subject = '*' and r.window_start = day_w;
+    s := case when g >= p_global_day_limit then 'global_limit' when u >= p_user_day_limit then 'user_limit' else 'ok' end;
+    exit when s <> 'ok';
+  end loop;
+  if s = 'ok' then
     insert into public.rate_limits as r (bucket, subject, window_start, count) values ('ask_user_day', p_user, day_w, 1)
       on conflict (bucket, subject, window_start) do update set count = r.count + 1;
     insert into public.rate_limits as r (bucket, subject, window_start, count) values ('ask_global_day', '*', day_w, 1)

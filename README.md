@@ -257,7 +257,7 @@ fallback. All limits live in `supabase/functions/_shared/gate.config.ts` (nothin
 
 **Request** (`POST /functions/v1/search`, JSON, at most 4 KB): `{ "action": "search", "q": "...", "filters": {...}, "limit": 20, "facets": true }`
 or `{ "action": "health" }`. Only these fields are read; filters are limited to six known keys, at most 10 values of
-80 safe characters each; `limit` 1..50; `q` 1..500 characters. The server builds the database arguments itself: the
+80 safe characters each; `limit` 1..50; `q` 1..500 characters as typed (Unicode normalization may lengthen it). The server builds the database arguments itself: the
 client's JSON is never forwarded and the privileged `options` argument is never passed.
 
 **Response**: `{ rows, facets, vectors: "cache" | "fresh" | "none", degraded }`. `degraded: true` means the query vector was
@@ -317,7 +317,8 @@ the response contract. There is **no retrieval and no LLM yet**: a question that
   Errors are generic (`400/403/405/413/503`); an invalid request counts nothing.
 - **Quota**: 20 questions per user and 150 answers in total per UTC day (temporary; only in `_shared/ai.config.ts` →
   `ask.quota`). `ask_quota_reserve` (service role only, migration `20261204130000`) checks and counts both in one
-  transaction under an advisory lock, before anything costs provider quota; nothing is refunded. If the database does
+  transaction under an advisory lock, before anything costs provider quota; nothing is refunded. A limit that is already
+  reached is refused without taking the lock. If the database does
   not answer, `ask` answers `503` and calls nothing. There is no per-minute limit (owner decision).
 - **Gate**: shared with `search` (`_shared/edge.ts`, `_shared/gate.ts`): allowed origins + `ALLOWED_ORIGINS`, body cap,
   user = HMAC of the trusted client-IP header (`HMAC_SECRET`); requests without it share one subject, so one quota.
