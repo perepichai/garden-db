@@ -21,7 +21,8 @@ export const gateConfig = {
 
   request: {
     maxBodyBytes: 4096,
-    maxQueryChars: 500, // same as the «Запитати AI» limit
+    maxQueryChars: 500, // as typed (trimmed); same as the «Запитати AI» limit
+    maxNormalizedQueryChars: 1000, // after NFKC, which can lengthen the text; the search SQL reads the first 500
     defaultResults: 20,
     maxResults: 50,
     maxFilterValues: 10, // per filter key

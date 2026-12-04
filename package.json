@@ -13,7 +13,7 @@
     "backup": "node scripts/backup.ts",
     "supabase": "supabase",
     "eval": "node --env-file=.env scripts/eval.ts",
-    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts"
+    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/ask/ask.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

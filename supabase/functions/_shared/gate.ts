@@ -25,6 +25,18 @@ export const normalizeQuery = (raw: string): { display: string; key: string } =>
   return { display, key: display.toLowerCase() };
 };
 
+/**
+ * The text of a search query / question from untrusted input: normalized, or null when it is not acceptable. The length
+ * cap applies to what the user typed (trimmed: the same count as the field on the site). NFKC can lengthen the text
+ * («…» → «...», «№» → «No»), so the normalized form has its own, wider bound.
+ */
+export const queryText = (raw: unknown): string | null => {
+  const cfg = gateConfig.request;
+  if (typeof raw !== 'string' || raw.trim().length > cfg.maxQueryChars) return null;
+  const { display } = normalizeQuery(raw);
+  return display.length > 0 && display.length <= cfg.maxNormalizedQueryChars ? display : null;
+};
+
 /** Builds the typed request from untrusted JSON. Unknown fields are dropped, never forwarded. */
 export const parseRequest = (body: unknown): Parsed => {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false, error: 'bad_request' };
@@ -32,9 +44,8 @@ export const parseRequest = (body: unknown): Parsed => {
   const cfg = gateConfig.request;
   if (b.action === 'health') return { ok: true, value: { action: 'health', q: '', filters: {}, limit: 1, facets: false } };
   if (b.action !== 'search') return { ok: false, error: 'bad_request' };
-  if (typeof b.q !== 'string') return { ok: false, error: 'bad_request' };
-  const q = normalizeQuery(b.q).display;
-  if (q.length === 0 || q.length > cfg.maxQueryChars) return { ok: false, error: 'bad_request' };
+  const q = queryText(b.q);
+  if (q === null) return { ok: false, error: 'bad_request' };
 
   const filters: Record<string, string[]> = {};
   if (b.filters !== undefined) {

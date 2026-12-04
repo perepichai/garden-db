@@ -17,4 +17,13 @@ export const aiConfig = {
     pauseMsBetweenBatches: 14000,
     maxRetries: 6,
   },
+  // «Запитати AI» (Edge Function `ask`).
+  ask: {
+    // Answers per UTC day (owner decision 2026-12-04, TEMPORARY). The ONLY place with these numbers: the UI gets them
+    // from the quota state of every `ask` response. A question is counted before the LLM call and never refunded.
+    quota: {
+      userPerDay: 20, // per client (HMAC of the IP; all requests without a usable address share one subject)
+      globalPerDay: 150,
+    },
+  },
 } as const;

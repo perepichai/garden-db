@@ -27,6 +27,7 @@ test('parseRequest: rejects bad input', () => {
   assert.ok(bad({ action: 'search' }));
   assert.ok(bad({ action: 'search', q: '   ' }));
   assert.ok(bad({ action: 'search', q: 'x'.repeat(501) }));
+  assert.ok(!bad({ action: 'search', q: '№' + 'x'.repeat(499) })); // 500 typed, 501 after NFKC
   assert.ok(bad({ action: 'search', q: 'a', limit: 51 }));
   assert.ok(bad({ action: 'search', q: 'a', limit: 1.5 }));
   assert.ok(bad({ action: 'search', q: 'a', limit: '5' }));
