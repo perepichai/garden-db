@@ -36,9 +36,25 @@ const PAIRS: [string, string][] = [
   ['accent-contrast', 'accent'],
   ['error-text', 'error-bg'],
   ['text', 'mark'],
+  // Agentic UI
+  ['ai-contrast', 'ai'],
+  ['ai', 'bg'],
+  ['ai', 'surface'],
+  ['src', 'src-bg'],
+  ['src', 'surface'],
+  ['text', 'note'],
+  ['muted', 'note'],
 ];
 
 describe('design token contrast (WCAG AA 4.5:1)', () => {
+  it('every light token has a dark value', () => {
+    const names = (block: string) =>
+      [...block.matchAll(/^\s*--([\w-]+):/gm)].map((m) => m[1]).sort();
+    const lightNames = names(css.slice(0, css.indexOf('@media')));
+    expect(lightNames.length).toBeGreaterThan(10);
+    expect(names(css.slice(css.indexOf('@media'), css.indexOf('@theme')))).toEqual(lightNames);
+  });
+
   for (const [mode, t] of [
     ['light', light],
     ['dark', dark],

@@ -12,6 +12,16 @@
   --mark: #ffe58a;
   --error-bg: #fdecea;
   --error-text: #8a1c14;
+  /* Agentic UI (CLAUDE.md «Design tokens»; PROVISIONAL colors until the design pass before the first deploy):
+     ai = blue, AI actions only · src = violet, source chips · note = soft amber, «Джерела кажуть різне» · scrim = overlay */
+  --ai: #1f5fbf;
+  --ai-contrast: #ffffff;
+  --src: #6a3d9a;
+  --src-bg: #f3edfb;
+  --src-line: #d9c8f0;
+  --note: #fdf4dd;
+  --note-line: #e3c272;
+  --scrim: rgb(17 24 19 / 0.45);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +36,14 @@
     --mark: #6b5a10;
     --error-bg: #3a1b18;
     --error-text: #ffb4a8;
+    --ai: #8db6f7;
+    --ai-contrast: #0b1a33;
+    --src: #cdb0f3;
+    --src-bg: #2a2140;
+    --src-line: #4b3a6c;
+    --note: #352c14;
+    --note-line: #7a6424;
+    --scrim: rgb(0 0 0 / 0.6);
   }
 }
 
@@ -41,6 +59,14 @@
   --color-mark: var(--mark);
   --color-error-bg: var(--error-bg);
   --color-error-text: var(--error-text);
+  --color-ai: var(--ai);
+  --color-ai-contrast: var(--ai-contrast);
+  --color-src: var(--src);
+  --color-src-bg: var(--src-bg);
+  --color-src-line: var(--src-line);
+  --color-note: var(--note);
+  --color-note-line: var(--note-line);
+  --color-scrim: var(--scrim);
   --radius-card: 10px;
 }
 
@@ -109,5 +135,27 @@
 
   .notice-error {
     @apply border-transparent bg-error-bg text-error-text;
+  }
+
+  /* Agentic UI. Components use these role classes; colors come only from the tokens above. */
+
+  /* «Запитати» (with .btn, like .btn-primary): the only blue control, with the sparkle icon (gdb-icon-sparkle). */
+  .btn-ask {
+    @apply inline-flex items-center justify-center gap-2 border-ai bg-ai font-semibold text-ai-contrast;
+  }
+
+  /* One answer block (answer, variety_card, comparison, value_list, disputes, not_found). */
+  .block-card {
+    @apply rounded-card border border-line bg-surface p-4;
+  }
+
+  /* Source chip after a claim: «джерело» / «2 джерела». A button (opens «Звідки це»), at least 24px high (WCAG 2.5.8). */
+  .src-chip {
+    @apply inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-full border border-src-line bg-src-bg px-2 align-baseline text-sm font-medium text-src;
+  }
+
+  /* Soft note «Джерела кажуть різне:» (disputed attribute, disputes block). Text stays ink. */
+  .note {
+    @apply rounded-card border border-note-line bg-note px-3 py-2 text-ink;
   }
 }
