@@ -25,5 +25,11 @@ export const aiConfig = {
       userPerDay: 20, // per client (HMAC of the IP; all requests without a usable address share one subject)
       globalPerDay: 150,
     },
+    retrieval: {
+      topK: 15, // records from search_documents for one question (<= catalogConfig.maxSources)
+      neighbors: 1, // transcript fragments of the same video added as context, on each side of a found one
+      maxHints: 12, // known entities named in the question, passed to the model
+      maxSynonymRows: 1000, // the PostgREST row cap; the vocabulary is far smaller
+    },
   },
 } as const;
