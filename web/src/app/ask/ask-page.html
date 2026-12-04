@@ -1,0 +1,78 @@
+<section aria-labelledby="ask-title">
+  <h1 id="ask-title" class="sr-only">Запитати про сад</h1>
+  <form class="flex flex-col gap-2 sm:flex-row" (submit)="onSubmit($event)" data-testid="ask-form">
+    <label for="question" class="sr-only">Ваше питання</label>
+    <input
+      id="question"
+      class="min-w-0 flex-1 rounded-card border border-line bg-surface px-3.5 py-3 text-ink"
+      type="text"
+      autocomplete="off"
+      enterkeyhint="send"
+      placeholder="Напишіть питання своїми словами"
+      [formField]="askForm.question"
+    />
+    <button type="submit" class="btn btn-ask" [disabled]="loading()">
+      <gdb-icon-sparkle />
+      Запитати
+    </button>
+  </form>
+  @if (askForm.question().invalid()) {
+    <p class="notice notice-error mt-2" role="alert">
+      {{ askForm.question().errors()[0].message }}
+    </p>
+  }
+  @if (hint(); as h) {
+    <p class="mt-2 text-sm text-muted" data-testid="quota-hint">{{ h }}</p>
+  }
+</section>
+
+<section class="mt-5" aria-live="polite" [attr.aria-busy]="loading()" data-testid="answer">
+  @switch (store.state()) {
+    @case ('loading') {
+      <p class="text-muted" role="status">Шукаю відповідь у джерелах…</p>
+    }
+    @case ('limited') {
+      <p class="notice" data-testid="limited">{{ limitText() }}</p>
+    }
+    @case ('error') {
+      <p class="notice" data-testid="unavailable">Зараз не вдалося отримати відповідь.</p>
+    }
+    @case ('done') {
+      @if (notFound()) {
+        <div class="block-card" data-testid="not-found">
+          <p class="font-semibold">На жаль, у нашій базі про це нічого немає</p>
+          <p class="mt-1 text-muted">
+            Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.
+          </p>
+          <!-- TEMPORARY until the inline fallback (PR 8): this puts the question into the URL and browser history.
+               The fallback must keep it out of the URL (CLAUDE.md: the question is NOT put in the URL). -->
+          <a
+            class="btn mt-3 inline-block no-underline"
+            routerLink="/search"
+            [queryParams]="{ q: store.question() }"
+            >Пошукати схожі матеріали</a
+          >
+        </div>
+      } @else {
+        <div class="grid gap-3">
+          @for (b of blocks(); track $index) {
+            <article class="block-card" data-testid="block" [attr.data-view]="b.view">
+              @if (b.title) {
+                <h2 class="mt-0 text-lg">{{ b.title }}</h2>
+              }
+              @for (c of b.claims; track c.id) {
+                <p class="my-2">
+                  {{ c.text }}
+                  @if (c.qualifier) {
+                    <span class="text-muted">({{ c.qualifier }})</span>
+                  }
+                </p>
+              }
+            </article>
+          }
+        </div>
+        <p class="mt-4 text-sm text-muted">Не те, що шукали? Спробуйте запитати інакше.</p>
+      }
+    }
+  }
+</section>

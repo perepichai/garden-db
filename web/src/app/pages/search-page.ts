@@ -3,6 +3,7 @@ import { rxResource, toSignal } from '@angular/core/rxjs-interop';
 import { FormField, form, maxLength, submit } from '@angular/forms/signals';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../core/api';
+import { catalogConfig } from '@ui-catalog/catalog.config';
 import { appConfig } from '../core/config';
 import { FACET_ORDER, parseSearchState, toQueryParams } from '../core/search-state';
 import { FACET_PARAMS, FacetRow, SearchResponse, SearchState } from '../core/search.model';
@@ -31,7 +32,9 @@ export class SearchPage {
   /** The search box (Signal Forms): follows the URL, writes back to it on submit. */
   protected readonly searchModel = linkedSignal(() => ({ q: this.state().q }));
   protected readonly searchForm = form(this.searchModel, (path) => {
-    maxLength(path.q, 500, { message: 'Не більше 500 символів' });
+    maxLength(path.q, catalogConfig.maxQuestionChars, {
+      message: `Не більше ${catalogConfig.maxQuestionChars} символів`,
+    });
   });
 
   /** Back to the first page whenever the search state changes. */

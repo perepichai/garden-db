@@ -325,6 +325,12 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
   web-ci then runs `npm run check:bundle` (`web/scripts/check-bundle.mjs`) on the production build: it fails if the
   fixtures text («Заглушка», `example.org/media/`) is found in any bundle file, so a lazy `import()` is caught too.
   Keep those markers in `fixtures.ts` and never use them in app code.
+- The AI page (`#/`) talks to a transport behind `ANSWER_SOURCE` (`web/src/app/ask/answer-source.ts`). The development
+  build (`ng serve`, and `ng test`) swaps `answer-source.provider.ts` for `answer-source.provider.dev.ts`, which answers
+  from the fixtures; a keyword in the question picks one (`порівняй` → comparison, `сорт` → variety card, `запилюв` →
+  list, `коли` → timing, `суперечн` → disputes, `манго` → not found, `ліміт` / `всім` → limits, `помилка` → unavailable;
+  anything else → answer). The production build has no AI transport yet (every question ends as «не вдалося отримати
+  відповідь») until `JsonAnswerSource` (PR 12).
 - A test fails if the zod versions in `package.json` and `web/package.json` differ.
 - `SourceRef.summary`: `null` or `''` (empty key_facts) is a valid state, never a reason to drop a source; the UI then
   hides the «Коротко:» label. The text is cut by `truncateSummary()`, which mirrors the SQL `kf_prefix` (tested against

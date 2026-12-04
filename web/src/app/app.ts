@@ -22,7 +22,7 @@ import { appConfig } from './core/config';
             routerLink="/"
             routerLinkActive="border-accent! text-ink!"
             [routerLinkActiveOptions]="{ exact: true }"
-            >Пошук</a
+            >Запитати</a
           >
           <a
             class="border-b-2 border-transparent px-0.5 py-1.5 text-muted no-underline hover:border-accent hover:text-ink"
