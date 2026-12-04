@@ -68,7 +68,7 @@ describe('SearchPage', () => {
     expect(api.search).not.toHaveBeenCalled();
   });
 
-  it('renders result cards with highlight, label, original link and takedown link', async () => {
+  it('renders result cards with highlight, label and original link, without a takedown link', async () => {
     const api = fakeApi();
     const h = await open('/?q=кербовка', api);
     const el = h.routeNativeElement as HTMLElement;
@@ -79,9 +79,8 @@ describe('SearchPage', () => {
     expect(el.querySelector<HTMLAnchorElement>('[data-testid="original-link"]')?.href).toBe(
       'https://www.youtube.com/watch?v=abc',
     );
-    expect(el.querySelector('[data-testid="report-link"]')?.getAttribute('href')).toContain(
-      'report=382',
-    );
+    expect(el.querySelector('[data-testid="report-link"]')).toBeNull();
+    expect(el.textContent).not.toContain('Повідомити про проблему');
   });
 
   it('renders markup in a snippet as text, never as HTML', async () => {
@@ -99,6 +98,11 @@ describe('SearchPage', () => {
       '[data-testid="facets"] input[type=checkbox]',
     );
     expect(box?.checked).toBe(true);
+    const layout = (h.routeNativeElement as HTMLElement).querySelector(
+      '[data-testid="results-layout"]',
+    );
+    // two columns come from md:has-[>aside]: the facets must be a direct child of the layout
+    expect(layout?.querySelector(':scope > aside')).not.toBeNull();
   });
 
   it('shows the friendly message when the database is unavailable', async () => {
@@ -138,10 +142,35 @@ describe('SearchPage', () => {
       'Забагато запитів',
     );
     expect(el.textContent).not.toContain('База тимчасово недоступна');
+    expect(el.querySelector('[data-testid="facets"]')).toBeNull();
+    const layout = el.querySelector('[data-testid="results-layout"]');
+    expect(layout?.querySelector(':scope > aside')).toBeNull();
+  });
+
+  it('retries the search from the error message', async () => {
+    let calls = 0;
+    const api = fakeApi({
+      search: () => (++calls === 1 ? throwError(() => new DbUnavailableError()) : of(reply())),
+    });
+    const h = await open('/?q=x', api);
+    const el = h.routeNativeElement as HTMLElement;
+    el.querySelector<HTMLButtonElement>('[data-testid="unavailable"] button')?.click();
+    await h.fixture.whenStable();
+    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(el.querySelectorAll('[data-testid="card"]')).toHaveLength(1);
+  });
+
+  it('shows the database message without a query when the crop list fails', async () => {
+    const h = await open('/', fakeApi({ crops: () => throwError(() => new DbUnavailableError()) }));
+    expect((h.routeNativeElement as HTMLElement).textContent).toContain(
+      'База тимчасово недоступна, спробуйте пізніше',
+    );
   });
 
   it('shows an empty-result message', async () => {
     const h = await open('/?q=zzz', fakeApi({ search: () => of(reply({ rows: [], facets: [] })) }));
-    expect((h.routeNativeElement as HTMLElement).textContent).toContain('Нічого не знайдено');
+    expect((h.routeNativeElement as HTMLElement).textContent).toContain(
+      'Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.',
+    );
   });
 });

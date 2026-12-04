@@ -430,9 +430,9 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   `rootstocks_derived` are derived from the text (exact whole-token match through applied synonym groups) and can be
   recomputed or dropped. Search filters and facets use both.
 - **AI answers** never name private individuals («автор питання» / «коментатор»); a generic name-pattern check on the
-  output only flags (boolean `name_flag` in `ai_log`, no names stored). Every result card will carry a «Повідомити про
-  проблему / прибрати» link that pre-fills the record ID. The residual privacy risk is re-checked before the first
-  public deploy.
+  output only flags (boolean `name_flag` in `ai_log`, no names stored). Result cards carry no takedown link (owner decision
+  2026-12-04): the correction/removal contact lives on «Про проєкт» only. The residual privacy risk is re-checked
+  before the first public deploy.
 - **Takedown requests.** Set `is_hidden = true` immediately on the record (or on a whole source), review, reply within
   7 days, keep a request log without unnecessary personal data. `is_hidden` is never overwritten by an import.
 - **Publicly shown:** summaries, short snippets and links to the original (YouTube at the timestamp). Substantial parts

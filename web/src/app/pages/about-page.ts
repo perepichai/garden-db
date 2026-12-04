@@ -1,6 +1,5 @@
 import { Component, computed, inject } from '@angular/core';
-import { rxResource, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute } from '@angular/router';
+import { rxResource } from '@angular/core/rxjs-interop';
 import { Api } from '../core/api';
 import { appConfig } from '../core/config';
 import { safeHttpsUrl } from '../core/highlight';
@@ -27,7 +26,6 @@ export const collectedLabel = (d: string | null): string => {
 })
 export class AboutPage {
   private readonly api = inject(Api);
-  private readonly params = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
 
   protected readonly sources = rxResource({ stream: () => this.api.sources() });
   protected readonly contact = appConfig.takedownContact;
@@ -35,12 +33,6 @@ export class AboutPage {
   protected readonly sourceViews = computed<SourceView[]>(() =>
     this.sources.hasValue() ? this.sources.value().map(toView) : [],
   );
-
-  /** Record id passed from a result card ("Повідомити про проблему"): digits only. */
-  protected readonly reportId = computed(() => {
-    const v = this.params().get('report') ?? '';
-    return /^\d{1,9}$/.test(v) ? v : '';
-  });
 }
 
 const toView = (s: SourceRow): SourceView => ({

@@ -21,195 +21,105 @@
   </p>
 </section>
 
-@if (rateLimited()) {
-  <div class="notice notice-error mt-4" role="alert" data-testid="rate-limited">
-    <p>Забагато запитів. Зачекайте хвилину і спробуйте ще раз.</p>
-    <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
-  </div>
-} @else if (unavailable()) {
-  <div class="notice notice-error mt-4" role="alert">
-    <p>База тимчасово недоступна, спробуйте пізніше.</p>
-    <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
-  </div>
-} @else if (!hasQuery()) {
-  <section aria-label="Приклади">
-    <h2>З чого почати</h2>
-    <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Приклади запитів">
-      @for (e of examples; track e) {
-        <li>
-          <a
-            class="inline-block rounded-full border border-line bg-surface px-3.5 py-2 text-ink no-underline hover:border-accent"
-            routerLink="/"
-            [queryParams]="{ q: e }"
-            >{{ e }}</a
-          >
-        </li>
-      }
-    </ul>
-    @if (crops.hasValue()) {
-      <h2>Культури</h2>
-      <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Культури">
-        @for (c of crops.value(); track c.slug) {
+@if (!hasQuery()) {
+  @if (crops.error()) {
+    <div class="notice notice-error mt-4" role="alert">
+      <p>База тимчасово недоступна, спробуйте пізніше.</p>
+      <button type="button" class="btn mt-2" (click)="retry()">Спробувати ще раз</button>
+    </div>
+  } @else {
+    <section aria-label="Приклади">
+      <h2>З чого почати</h2>
+      <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Приклади запитів">
+        @for (e of examples; track e) {
           <li>
             <a
               class="inline-block rounded-full border border-line bg-surface px-3.5 py-2 text-ink no-underline hover:border-accent"
               routerLink="/"
-              [queryParams]="cropQuery(c.label_uk, c.slug)"
-              >{{ c.label_uk }}</a
+              [queryParams]="{ q: e }"
+              >{{ e }}</a
             >
           </li>
         }
       </ul>
-    }
-  </section>
-} @else {
-  <div class="mt-4 grid gap-4 md:grid-cols-[17rem_1fr] md:items-start">
-    <aside
-      class="rounded-card border border-line bg-surface px-3.5 py-2"
-      aria-label="Фільтри"
-      data-testid="facets"
-    >
-      <details [open]="activeCount() > 0">
-        <summary class="cursor-pointer py-2 font-semibold">
-          Фільтри
-          @if (activeCount() > 0) {
-            <span class="ml-1.5 rounded-full bg-accent px-2 text-xs text-accent-contrast">{{
-              activeCount()
-            }}</span>
+      @if (crops.hasValue()) {
+        <h2>Культури</h2>
+        <ul class="my-2 flex list-none flex-wrap gap-2 p-0" aria-label="Культури">
+          @for (c of crops.value(); track c.slug) {
+            <li>
+              <a
+                class="inline-block rounded-full border border-line bg-surface px-3.5 py-2 text-ink no-underline hover:border-accent"
+                routerLink="/"
+                [queryParams]="cropQuery(c.label_uk, c.slug)"
+                >{{ c.label_uk }}</a
+              >
+            </li>
           }
-        </summary>
-        @if (activeCount() > 0) {
-          <button type="button" class="btn btn-link" (click)="clearFilters()">
-            Скинути фільтри
-          </button>
-        }
-        @for (g of facetGroups(); track g.key) {
-          <fieldset class="mt-2 border-0 border-t border-line pt-2">
-            <legend class="p-0 text-sm font-semibold text-muted">
-              {{ facetTitles[g.key].title }}
-            </legend>
-            <ul class="my-1 list-none p-0">
-              @for (f of g.items; track f.value) {
-                <li>
-                  <label class="flex cursor-pointer items-center gap-2 py-1">
-                    <input
-                      type="checkbox"
-                      class="size-[18px] accent-accent"
-                      [checked]="f.checked"
-                      (change)="toggle(f)"
-                    />
-                    <span class="flex-1 [overflow-wrap:anywhere]">{{ f.label }}</span>
-                    <span class="text-sm text-muted">{{ f.n }}</span>
-                  </label>
-                </li>
-              }
-            </ul>
-          </fieldset>
-        }
-      </details>
-    </aside>
-
-    <section aria-live="polite" [attr.aria-busy]="results.isLoading()">
-      @boundary {
-        @if (results.isLoading() && cards().length === 0) {
-          <p class="text-sm text-muted">Шукаю в базі…</p>
-        } @else if (cards().length === 0) {
-          <p class="text-sm text-muted">
-            Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.
-          </p>
-        } @else {
-          @if (degraded()) {
-            <p class="notice mb-2 text-sm" data-testid="degraded-note">
-              Смисловий пошук тимчасово недоступний: показано результати за словами запиту.
-            </p>
-          }
-          <p class="text-sm text-muted">
-            Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}
-          </p>
-          <ol class="my-3 grid list-none gap-3 p-0">
-            @for (c of cards(); track c.id) {
-              <li class="rounded-card border border-line bg-surface px-4 py-3.5" data-testid="card">
-                <header class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm text-muted">
-                  <span class="font-semibold">{{ c.source }}</span>
-                  <span
-                    >{{ c.kind }}
-                    @if (c.date) {
-                      · {{ c.date }}
-                    }
-                  </span>
-                </header>
-                @if (c.title) {
-                  <h3>
-                    {{ c.title }}
-                    @if (c.time) {
-                      <span class="font-normal text-muted"> · {{ c.time }}</span>
-                    }
-                  </h3>
-                }
-                <p class="my-2 [overflow-wrap:anywhere]" data-testid="snippet">
-                  @if (c.isSummary) {
-                    <span
-                      class="mr-1.5 inline-block rounded-sm border border-accent px-1.5 text-xs font-bold tracking-wide text-accent uppercase"
-                      >коротко</span
-                    >
-                  }
-                  @for (s of c.segments; track $index) {
-                    @if (s.mark) {
-                      <mark class="rounded-sm bg-mark px-0.5 text-inherit">{{ s.text }}</mark>
-                    } @else {
-                      {{ s.text }}
-                    }
-                  }
-                </p>
-                @if (c.tags.length) {
-                  <ul
-                    class="my-1.5 flex list-none flex-wrap gap-1.5 p-0 text-xs"
-                    aria-label="Згадані сорти та підщепи"
-                  >
-                    @for (t of c.tags; track t) {
-                      <li class="rounded-sm border border-line bg-bg px-1.5">{{ t }}</li>
-                    }
-                  </ul>
-                }
-                <footer class="flex flex-wrap gap-x-4.5 gap-y-1.5 text-[0.9rem]">
-                  @if (c.href) {
-                    <a
-                      [href]="c.href"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="original-link"
-                      >Оригінал на YouTube ↗</a
-                    >
-                  }
-                  <a
-                    class="text-sm text-muted"
-                    routerLink="/about"
-                    [queryParams]="{ report: c.id }"
-                    fragment="contact"
-                    data-testid="report-link"
-                    >Повідомити про проблему / прибрати</a
-                  >
-                </footer>
-              </li>
-            }
-          </ol>
-          @if (canLoadMore()) {
-            <button
-              type="button"
-              class="btn"
-              (click)="moreResults()"
-              [disabled]="results.isLoading()"
-            >
-              Показати більше
-            </button>
-          }
-        }
-      } @error {
-        <div class="notice notice-error" role="alert">
-          <p>Не вдалося показати результати.</p>
-          <button type="button" class="btn mt-2" (click)="$reset()">Спробувати ще раз</button>
-        </div>
+        </ul>
       }
     </section>
+  }
+} @else {
+  <!-- Two columns only while the facets (aside) are shown; they are hidden on a request error. A CSS :has() variant,
+       not a [class] binding: the binding pulled Angular's class-map runtime into the initial bundle (+1.7 KB). -->
+  <div
+    class="mt-4 grid gap-4 md:items-start md:has-[>aside]:grid-cols-[17rem_1fr]"
+    data-testid="results-layout"
+  >
+    @if (!results.error()) {
+      <aside
+        class="rounded-card border border-line bg-surface px-3.5 py-2"
+        aria-label="Фільтри"
+        data-testid="facets"
+      >
+        <details [open]="activeCount() > 0">
+          <summary class="cursor-pointer py-2 font-semibold">
+            Фільтри
+            @if (activeCount() > 0) {
+              <span class="ml-1.5 rounded-full bg-accent px-2 text-xs text-accent-contrast">{{
+                activeCount()
+              }}</span>
+            }
+          </summary>
+          @if (activeCount() > 0) {
+            <button type="button" class="btn btn-link" (click)="clearFilters()">
+              Скинути фільтри
+            </button>
+          }
+          @for (g of facetGroups(); track g.key) {
+            <fieldset class="mt-2 border-0 border-t border-line pt-2">
+              <legend class="p-0 text-sm font-semibold text-muted">
+                {{ facetTitles[g.key].title }}
+              </legend>
+              <ul class="my-1 list-none p-0">
+                @for (f of g.items; track f.value) {
+                  <li>
+                    <label class="flex cursor-pointer items-center gap-2 py-1">
+                      <input
+                        type="checkbox"
+                        class="size-4.5 accent-accent"
+                        [checked]="f.checked"
+                        (change)="toggle(f)"
+                      />
+                      <span class="flex-1 wrap-anywhere">{{ f.label }}</span>
+                      <span class="text-sm text-muted">{{ f.n }}</span>
+                    </label>
+                  </li>
+                }
+              </ul>
+            </fieldset>
+          }
+        </details>
+      </aside>
+    }
+    <gdb-search-results
+      [response]="response()"
+      [loading]="results.isLoading()"
+      [error]="results.error()"
+      [limit]="limit()"
+      [withFilters]="true"
+      (retry)="retry()"
+      (loadMore)="moreResults()"
+    />
   </div>
 }

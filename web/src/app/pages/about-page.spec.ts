@@ -41,12 +41,10 @@ describe('AboutPage', () => {
     expect(el.textContent).toContain('17.11.2026');
   });
 
-  it('shows the record id from a result card, digits only', async () => {
-    expect((await open('/about?report=382', () => of([source]))).textContent).toContain(
-      'запис № 382',
-    );
-    TestBed.resetTestingModule();
-    const el = await open('/about?report=<script>', () => of([source]));
+  it('keeps the correction/removal contact section (the only takedown channel)', async () => {
+    // ?report= is kept ON PURPOSE: the old card link sent it; the page must ignore it now (no record-id notice).
+    const el = await open('/about?report=382', () => of([source]));
+    expect(el.querySelector('#contact')?.textContent).toContain('Виправлення та вилучення');
     expect(el.textContent).not.toContain('запис №');
   });
 
