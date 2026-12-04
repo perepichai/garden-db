@@ -48,11 +48,16 @@ describe('toCard', () => {
       date: '≈03.2026',
       title: 'Відео',
       time: '2:05',
-      isSummary: true,
+      hasSummary: true,
       tags: ['Summit', 'ВСЛ-2'],
       href: 'https://www.youtube.com/watch?v=abc&t=5s',
     });
     expect(c.segments.filter((s) => s.mark).map((s) => s.text)).toEqual(['Саммит']);
+  });
+
+  it('marks an empty summary so the card hides the «коротко» line', () => {
+    expect(toCard(row({ snippet: '' })).hasSummary).toBe(false);
+    expect(toCard(row({ snippet: '  ' })).hasSummary).toBe(false);
   });
 
   it('never exposes a non-https link', () => {

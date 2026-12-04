@@ -9,7 +9,8 @@ export interface Card {
   date: string;
   title: string | null;
   time: string;
-  isSummary: boolean;
+  /** False for an empty summary: the card then shows no «коротко» line at all. */
+  hasSummary: boolean;
   segments: Segment[];
   tags: string[];
   href: string | null;
@@ -37,7 +38,7 @@ export const toCard = (r: SearchRow): Card => ({
   date: dateLabel(r.doc_date, r.date_approx),
   title: r.media_title,
   time: clock(r.timestamp_start),
-  isSummary: r.snippet_kind === 'summary',
+  hasSummary: r.snippet.trim() !== '',
   segments: toSegments(r.snippet),
   tags: [...r.varieties, ...r.rootstocks],
   href: safeHttpsUrl(r.url),

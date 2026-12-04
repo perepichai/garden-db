@@ -1,0 +1,101 @@
+@if (rateLimited()) {
+  <div class="notice notice-error" role="alert" data-testid="rate-limited">
+    <p>Забагато запитів. Зачекайте хвилину і спробуйте ще раз.</p>
+    <button type="button" class="btn mt-2" (click)="retry.emit()">Спробувати ще раз</button>
+  </div>
+} @else if (failed()) {
+  <div class="notice notice-error" role="alert" data-testid="unavailable">
+    <p>База тимчасово недоступна, спробуйте пізніше.</p>
+    <button type="button" class="btn mt-2" (click)="retry.emit()">Спробувати ще раз</button>
+  </div>
+} @else {
+  <section aria-live="polite" [attr.aria-busy]="loading()">
+    @boundary {
+      @if (loading() && cards().length === 0) {
+        <p class="text-sm text-muted">Шукаю в базі…</p>
+      } @else if (cards().length === 0) {
+        <p class="text-sm text-muted">
+          Нічого не знайдено. Спробуйте інші слова або зніміть фільтри.
+        </p>
+      } @else {
+        @if (degraded()) {
+          <p class="notice mb-2 text-sm" data-testid="degraded-note">
+            Смисловий пошук тимчасово недоступний: показано результати за словами запиту.
+          </p>
+        }
+        <p class="text-sm text-muted">
+          Знайдено: {{ cards().length }}{{ canLoadMore() ? '+' : '' }}
+        </p>
+        <ol class="my-3 grid list-none gap-3 p-0">
+          @for (c of cards(); track c.id) {
+            <li class="rounded-card border border-line bg-surface px-4 py-3.5" data-testid="card">
+              <header class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm text-muted">
+                <span class="font-semibold">{{ c.source }}</span>
+                <span
+                  >{{ c.kind }}
+                  @if (c.date) {
+                    · {{ c.date }}
+                  }
+                </span>
+              </header>
+              @if (c.title) {
+                <h3>
+                  {{ c.title }}
+                  @if (c.time) {
+                    <span class="font-normal text-muted"> · {{ c.time }}</span>
+                  }
+                </h3>
+              }
+              @if (c.hasSummary) {
+                <p class="my-2 [overflow-wrap:anywhere]" data-testid="snippet">
+                  <span
+                    class="mr-1.5 inline-block rounded-sm border border-accent px-1.5 text-xs font-bold tracking-wide text-accent uppercase"
+                    >коротко</span
+                  >
+                  @for (s of c.segments; track $index) {
+                    @if (s.mark) {
+                      <mark class="rounded-sm bg-mark px-0.5 text-inherit">{{ s.text }}</mark>
+                    } @else {
+                      {{ s.text }}
+                    }
+                  }
+                </p>
+              }
+              @if (c.tags.length) {
+                <ul
+                  class="my-1.5 flex list-none flex-wrap gap-1.5 p-0 text-xs"
+                  aria-label="Згадані сорти та підщепи"
+                >
+                  @for (t of c.tags; track t) {
+                    <li class="rounded-sm border border-line bg-bg px-1.5">{{ t }}</li>
+                  }
+                </ul>
+              }
+              @if (c.href) {
+                <footer class="flex flex-wrap gap-x-4.5 gap-y-1.5 text-[0.9rem]">
+                  <a
+                    [href]="c.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="original-link"
+                    >Оригінал на YouTube ↗</a
+                  >
+                </footer>
+              }
+            </li>
+          }
+        </ol>
+        @if (canLoadMore()) {
+          <button type="button" class="btn" (click)="loadMore.emit()" [disabled]="loading()">
+            Показати більше
+          </button>
+        }
+      }
+    } @error {
+      <div class="notice notice-error" role="alert">
+        <p>Не вдалося показати результати.</p>
+        <button type="button" class="btn mt-2" (click)="$reset()">Спробувати ще раз</button>
+      </div>
+    }
+  </section>
+}

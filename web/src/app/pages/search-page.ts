@@ -4,14 +4,13 @@ import { FormField, form, maxLength, submit } from '@angular/forms/signals';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../core/api';
 import { appConfig } from '../core/config';
-import { Card, toCard } from '../core/cards';
-import { RateLimitedError } from '../core/errors';
 import { FACET_ORDER, parseSearchState, toQueryParams } from '../core/search-state';
-import { FACET_PARAMS, FacetRow, SearchState } from '../core/search.model';
+import { FACET_PARAMS, FacetRow, SearchResponse, SearchState } from '../core/search.model';
+import { SearchResults } from '../ui/search-results';
 
 @Component({
   selector: 'gdb-search-page',
-  imports: [RouterLink, FormField],
+  imports: [RouterLink, FormField, SearchResults],
   templateUrl: './search-page.html',
 })
 export class SearchPage {
@@ -48,23 +47,9 @@ export class SearchPage {
     stream: ({ params }) => this.api.search(params.state, params.limit),
   });
 
-  /** One request for results + facets. */
-  /** One precomputed view-model per result: the template does no work of its own. */
-  protected readonly cards = computed<Card[]>(() =>
-    this.results.hasValue() ? this.results.value().rows.map(toCard) : [],
-  );
-  protected readonly canLoadMore = computed(
-    () => this.cards().length >= this.limit() && this.limit() < appConfig.maxPageSize,
-  );
-  protected readonly rateLimited = computed(() => this.results.error() instanceof RateLimitedError);
-  protected readonly unavailable = computed(() =>
-    this.hasQuery()
-      ? this.results.error() !== undefined && !this.rateLimited()
-      : this.crops.error() !== undefined,
-  );
-  /** True when the query vector was not used (budget spent or provider trouble): the UI shows a note. */
-  protected readonly degraded = computed(
-    () => this.results.hasValue() && this.results.value().degraded,
+  /** One request for results + facets; the list itself is rendered by gdb-search-results. */
+  protected readonly response = computed<SearchResponse | undefined>(() =>
+    this.results.hasValue() ? this.results.value() : undefined,
   );
 
   protected readonly facetGroups = computed(() => {

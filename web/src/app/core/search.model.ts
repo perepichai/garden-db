@@ -15,8 +15,10 @@ export interface SearchRow {
   varieties: string[];
   rootstocks: string[];
   low_info: boolean;
+  /** The SUMMARY line (key_facts prefix, owner decision B1); '' when the document has no summary. */
   snippet: string;
-  snippet_kind: 'summary' | 'excerpt';
+  /** Always 'summary' since the B1 migration (20261203130000): excerpts of the original text are never public. */
+  snippet_kind: 'summary';
 }
 
 /** The reply of the `search` Edge Function. `degraded` = the query vector was not used (full-text + trigram only). */
