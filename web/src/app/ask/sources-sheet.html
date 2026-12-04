@@ -3,14 +3,14 @@
 <dialog
   #dialog
   class="m-0 mt-auto max-h-[85dvh] w-full max-w-none rounded-t-card border border-line bg-surface p-0 text-ink backdrop:bg-scrim md:m-auto md:max-w-md md:rounded-card"
-  aria-labelledby="sources-title"
+  [attr.aria-labelledby]="titleId"
   data-testid="sources-sheet"
   (click)="onDialogClick($event)"
   (close)="closed.emit()"
 >
   <div class="p-4">
     <header class="flex items-center justify-between gap-3">
-      <h2 id="sources-title" class="m-0 text-lg">Звідки це</h2>
+      <h2 [id]="titleId" class="m-0 text-lg">Звідки це</h2>
       <button type="button" class="btn px-3 py-1.5" (click)="close()">Закрити</button>
     </header>
     <ul class="mt-3 grid list-none gap-3 p-0">

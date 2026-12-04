@@ -123,4 +123,12 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
       '(умова-заглушка)',
     );
   });
+
+  it('labels each sheet by its own title id (no duplicate ids with two answers)', async () => {
+    const a = (await render(fixtures.answer as AskResponse)).sheet()!;
+    const b = (await render(fixtures.answer as AskResponse)).sheet()!;
+    const idA = a.getAttribute('aria-labelledby');
+    expect(a.querySelector('h2')?.id).toBe(idA);
+    expect(idA).not.toBe(b.getAttribute('aria-labelledby'));
+  });
 });

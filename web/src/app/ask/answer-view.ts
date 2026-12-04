@@ -3,7 +3,7 @@ import type { AskResponse, Claim, SourceRef } from '@ui-catalog/schemas';
 import { AnswerContext } from './answer-context';
 import { previewBlocks } from './answer-preview';
 import { ClaimView } from './claim';
-import { toSourceView } from './source-view';
+import { SourceView, toSourceView } from './source-view';
 import { SourcesSheet } from './sources-sheet';
 
 /**
@@ -25,7 +25,7 @@ export class AnswerView extends AnswerContext {
 
   private readonly sheet = viewChild.required(SourcesSheet);
   private trigger: HTMLElement | null = null;
-  protected readonly sheetSources = signal<ReturnType<typeof toSourceView>[]>([]);
+  protected readonly sheetSources = signal<SourceView[]>([]);
 
   claim(id: string): Claim | undefined {
     return this.claims().get(id);

@@ -1,6 +1,8 @@
 import { Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { SourceView } from './source-view';
 
+let nextId = 0;
+
 /**
  * «Звідки це»: ONE page-level sheet with the sources of the tapped claim. A native modal <dialog> (focus trap, Esc,
  * backdrop for free): a bottom sheet on mobile, a centered panel from md up. Text by interpolation only; links are
@@ -13,6 +15,9 @@ import { SourceView } from './source-view';
 export class SourcesSheet {
   readonly sources = input.required<SourceView[]>();
   readonly closed = output();
+
+  /** Unique per sheet, so two answer views on one page (e.g. a later history) never share an id. */
+  protected readonly titleId = `sources-title-${++nextId}`;
 
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
