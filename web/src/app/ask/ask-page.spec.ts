@@ -15,12 +15,7 @@ const result = (response: unknown): AnswerEvent => ({ type: 'result', response }
 const open = async (ask: (q: string) => Observable<AnswerEvent>) => {
   const source = { ask: vi.fn(ask) };
   TestBed.configureTestingModule({
-    providers: [
-      provideRouter([
-        { path: '', component: AskPage },
-        { path: 'search', component: Blank },
-      ]),
-    ],
+    providers: [provideRouter([{ path: '', component: AskPage }])],
   });
   // the page provides its own transport; tests swap it for a fake
   TestBed.overrideComponent(AskPage, {
@@ -83,7 +78,7 @@ describe('AskPage', () => {
     expect(el.querySelector('[data-testid="quota-hint"]')?.textContent).toContain(
       'Сьогодні ще 17 питань',
     );
-    expect(el.textContent).toContain('Не те, що шукали? Спробуйте запитати інакше.');
+    expect(el.textContent).not.toContain('Не те, що шукали?');
   });
 
   it('renders model text as text, never as HTML', async () => {
@@ -128,16 +123,14 @@ describe('AskPage', () => {
     );
   });
 
-  it('explains not_found and opens the search with the same question', async () => {
-    const { el, askQuestion, harness } = await open(() => of(result(fixtures.not_found)));
+  it('explains not_found, with no search button and no «Не те» line', async () => {
+    const { el, askQuestion } = await open(() => of(result(fixtures.not_found)));
     await askQuestion('як вирощувати манго');
     const box = el.querySelector('[data-testid="not-found"]');
     expect(box?.textContent).toContain('На жаль, у нашій базі про це нічого немає');
     expect(box?.textContent).toContain('Ми не вигадуємо відповідей');
     expect(el.textContent).not.toContain('Не те, що шукали?');
-    box?.querySelector('button')?.click();
-    await harness.fixture.whenStable();
-    expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/search?q=як вирощувати манго');
+    expect(box?.querySelector('button, a')).toBeNull();
   });
 
   it('restores the last answer after a reload without a new request', async () => {

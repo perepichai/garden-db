@@ -1,8 +1,9 @@
-import { Component, inject, input } from '@angular/core';
+import { Component, input } from '@angular/core';
 import type { BlockProps } from '@ui-catalog/schemas';
-import { AnswerContext } from '../answer-context';
 
-/** `not_found` (always the only block): an honest «nothing in the base» + «Пошукати схожі матеріали». */
+/**
+ * `not_found` (always the only block): an honest «nothing in the base». No search button (owner decision 2026-12-04).
+ */
 @Component({
   selector: 'gdb-not-found-block',
   template: `<article
@@ -15,12 +16,8 @@ import { AnswerContext } from '../answer-context';
     <p class="mt-1 mb-0 text-muted">
       Ми не вигадуємо відповідей: показуємо лише те, що є в джерелах.
     </p>
-    <button type="button" class="btn mt-3" (click)="ctx.searchSimilar()">
-      Пошукати схожі матеріали
-    </button>
   </article>`,
 })
 export class NotFoundBlock {
   readonly props = input.required<BlockProps<'not_found'>>();
-  protected readonly ctx = inject(AnswerContext);
 }

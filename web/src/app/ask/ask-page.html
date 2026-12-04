@@ -39,10 +39,7 @@
     }
     @case ('done') {
       @if (store.response(); as r) {
-        <gdb-answer-view [response]="r" (similar)="searchSimilar()" />
-      }
-      @if (!notFound()) {
-        <p class="mt-4 text-sm text-muted">Не те, що шукали? Спробуйте запитати інакше.</p>
+        <gdb-answer-view [response]="r" />
       }
     }
   }

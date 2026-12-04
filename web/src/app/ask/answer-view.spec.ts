@@ -23,11 +23,10 @@ beforeAll(() => {
 
 @Component({
   imports: [AnswerView],
-  template: `<gdb-answer-view [response]="response()" (similar)="similar = similar + 1" />`,
+  template: `<gdb-answer-view [response]="response()" />`,
 })
 class Host {
   readonly response = signal<AskResponse>(fixtures.answer as AskResponse);
-  similar = 0;
 }
 
 const render = async (response: AskResponse) => {
@@ -140,21 +139,20 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
     expect(views).toEqual(fixtures.disputes.blocks.map((b) => b.view));
   });
 
-  it('labels a timing answer', async () => {
+  it('shows a timing answer like any answer (no «Коли» label)', async () => {
     const { el } = await render(fixtures.timing as AskResponse);
     const block = el.querySelector('[data-view="answer"]');
     expect(block?.getAttribute('data-emphasis')).toBe('timing');
-    expect(block?.textContent).toContain('Коли');
-    expect(el.querySelector('[data-view="answer"]:not([data-emphasis])')).toBeNull();
+    expect(block?.textContent).not.toContain('Коли');
+    expect(block?.querySelectorAll('[data-testid="claim"]')).toHaveLength(1);
   });
 
-  it('not_found: the honest text and «Пошукати схожі матеріали» reported to the page', async () => {
-    const { fixture, el } = await render(fixtures.not_found as AskResponse);
+  it('not_found: only the honest text, no chips and no search button', async () => {
+    const { el } = await render(fixtures.not_found as AskResponse);
     const box = el.querySelector('[data-testid="not-found"]');
     expect(box?.textContent).toContain('На жаль, у нашій базі про це нічого немає');
     expect(box?.querySelector('[data-testid="source-chip"]')).toBeNull();
-    box?.querySelector('button')?.click();
-    expect(fixture.componentInstance.similar).toBe(1);
+    expect(box?.querySelector('button, a')).toBeNull();
   });
 
   it('a block whose component fails to load shows a short notice, the others stay', async () => {
