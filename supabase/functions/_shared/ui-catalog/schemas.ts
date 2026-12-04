@@ -51,16 +51,25 @@ export const sourceRefSchema = z.object({
   date: z.string().max(20).nullable(),
   date_approx: z.boolean(),
   media_title: text(c.maxTextChars).nullable(),
-  time: z.string().regex(/^\d{1,2}:\d{2}(:\d{2})?$/).nullable(), // «12:34» / «1:02:03»
-  summary: z.string().max(c.maxSummaryChars), // key_facts prefix (snippet_kind = summary), original language
+  // Video moment: «m:ss» / «mm:ss» (00:00–59:59) or «h:mm:ss» (hours 0–23). Minutes and seconds are 00–59.
+  time: z
+    .string()
+    .regex(/^(?:(?:[01]?\d|2[0-3]):)?[0-5]?\d:[0-5]\d$/)
+    .nullable(),
+  // key_facts prefix (snippet_kind = summary), original language. Never empty.
+  // TODO(PR 10/11): the server cuts summaries with truncateSummary() (validate.ts) BEFORE sending, so an over-long
+  // summary is shortened on the server and never makes the client drop the source (and with it the claims citing it).
+  summary: z.string().trim().min(1).max(c.maxSummaryChars),
 });
 
-export const quotaSchema = z.object({
-  user_remaining: z.number().int().min(0),
-  user_limit: z.number().int().min(0),
-  global_exhausted: z.boolean(),
-  resets_at: z.iso.datetime(), // UTC; the UI shows it in the browser's time zone
-});
+export const quotaSchema = z
+  .object({
+    user_remaining: z.number().int().min(0),
+    user_limit: z.number().int().min(0),
+    global_exhausted: z.boolean(),
+    resets_at: z.iso.datetime(), // UTC; the UI shows it in the browser's time zone
+  })
+  .refine((q) => q.user_remaining <= q.user_limit, 'user_remaining exceeds user_limit');
 
 // ---- block props -----------------------------------------------------------------------------------------------------
 export const answerPropsSchema = z.object({
@@ -185,7 +194,16 @@ export const modelOutputSchema = z.object({
 });
 export type ModelOutput = z.infer<typeof modelOutputSchema>;
 
-/** JSON Schema for the LLM's structured output. Refinements are not representable and are re-checked on the server. */
+/**
+ * JSON Schema generated from modelOutputSchema (zod `toJSONSchema`, input side). Refinements are not representable and
+ * are re-checked on the server.
+ *
+ * NOT VERIFIED against any provider: Gemini / Groq structured output may reject or ignore parts of it. It contains
+ * `oneOf` (the block union), `const`, `pattern` and `$schema`; objects have no `additionalProperties: false`; optional
+ * fields are missing from `required`. Do not send it to a provider as is.
+ * TODO(PR 11): add a separate provider-compatible export after checking the CURRENT official docs of both providers,
+ * test it with one real call each, and keep validating the parsed output with zod (the source of truth).
+ */
 export const modelOutputJsonSchema = (): Record<string, unknown> => z.toJSONSchema(modelOutputSchema, { io: 'input' });
 
 // ---- the `ask` response (strict: what a valid response looks like after ./validate.ts) --------------------------------

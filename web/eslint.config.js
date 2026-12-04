@@ -19,6 +19,20 @@ module.exports = defineConfig([
       'func-style': ['error', 'expression'],
       'prefer-arrow-callback': 'error',
       'arrow-body-style': ['error', 'as-needed'],
+      // Inside web/ import without the .ts extension. `allowImportingTsExtensions` in tsconfig.json exists only for the
+      // shared catalog (@ui-catalog/*), whose files import each other with .ts for Node and Deno.
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^\\.{1,2}/.*\\.ts$',
+              message:
+                'Import without the .ts extension inside web/ (.ts is only for the shared catalog).',
+            },
+          ],
+        },
+      ],
       '@angular-eslint/directive-selector': [
         'error',
         {

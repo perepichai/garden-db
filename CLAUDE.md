@@ -325,6 +325,20 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
 - No per-card takedown link (owner decision 2026-12-04); the takedown contact lives on «Про проєкт» only (see below).
 - Model text is rendered only via interpolation (never `innerHTML`); links through `safeHttpsUrl`.
 
+### UI catalog follow-ups (from the PR 1 review, 2026-12-04)
+- **PR 9, first step:** verify that `npm:zod@4.6.7` imports from `supabase/functions/_shared` in Deno (`supabase functions serve` locally or a `deno check`). If it does not, report before continuing.
+- **PR 11, provider-compatible schema:** `modelOutputJsonSchema()` is NOT verified (it has `oneOf` / `const` / `pattern` / `$schema`, no `additionalProperties: false`, optional fields missing from `required`).
+  - check the CURRENT official docs of Gemini structured output and Groq (strict / JSON mode) for the supported JSON Schema keywords; do not rely on memory;
+  - add a separate provider-compatible export (flattened; no `oneOf` / `const` if unsupported; `additionalProperties: false`; all fields in `required`, nullable where optional);
+  - test it against both providers with one real call each, counted against the daily budget;
+  - the zod schema stays the source of truth: the model output is validated with zod after parsing.
+- **PR 11, free-text fields** (marked `TODO(PR 11)` in `ui-catalog/validate.ts`):
+  - `variety` and `value`: run through the synonyms vocabulary; unknown → dropped or shown as plain text without a fact;
+  - `subjects`, `context`, `topic`, `qualifier`: strip URLs/HTML, cap the length, run the name_flag check;
+  - `dispute_ids`: keep only PUBLISHED disputes visible to anon;
+  - nothing in these fields may carry an agronomic fact that is not backed by a claim with `source_ids`.
+- **PR 10/11:** the server builds `SourceRef.summary` with `truncateSummary()` (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it).
+
 ### Takedown and hiding
 - Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».
 - Hiding a document/video/source must cascade: duplicates (`duplicate_of`), dispute links, summaries (back to `draft`), and any caches (query-embedding cache, pre-generated summaries). Redactions live in the source config, so a rebuild reapplies them.

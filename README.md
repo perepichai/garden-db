@@ -317,6 +317,12 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
   needs only `web/` dependencies). Both copies of zod are pinned to the same exact version: upgrade them together.
 - Deno (Edge Functions): the function's `deno.json` maps `zod` to `npm:zod@<same version>` (added with `ask`).
 - Import zod as `import * as z from 'zod'`: with `import { z }` the bundle was about 3x larger (95 vs 30 KB gzip).
+- Import extensions: inside `web/` import WITHOUT `.ts` (enforced by ESLint `no-restricted-imports`);
+  `allowImportingTsExtensions` in `web/tsconfig.json` exists only because the shared catalog files import each other with
+  `.ts` (needed by Node and Deno).
+- A test fails if the zod versions in `package.json` and `web/package.json` differ.
+- `modelOutputJsonSchema()` is NOT yet verified with Gemini / Groq structured output, and free-text fields written by the
+  model are checked on shape only: both are planned for PR 11 (CLAUDE.md Design notes → «UI catalog follow-ups»).
 
 ## Pre-deploy checklist (must be done before the first public deploy)
 
