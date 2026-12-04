@@ -1,14 +1,15 @@
 import { blockClaimIds } from '@ui-catalog/schemas';
-import type { AskResponse, Block, Claim } from '@ui-catalog/schemas';
+import type { AskResponse, Block } from '@ui-catalog/schemas';
 
 /**
- * A deliberately SIMPLE view of a validated answer for PR 4: every block becomes a card with a title and its claims
- * as plain paragraphs. The real block components (registry, source chips, «Звідки це») replace this in PR 5–7.
+ * A deliberately SIMPLE view of a validated answer: every block becomes a card with a title and its claims (rendered
+ * by `gdb-claim` with the source chip). The block components (registry, PR 6–7) replace this.
  */
 export interface BlockPreview {
   view: Block['view'];
   title: string | null;
-  claims: Claim[];
+  /** The block's claims that exist in the answer, each once, in order. */
+  claimIds: string[];
 }
 
 const title = (b: Block): string | null => {
@@ -27,12 +28,12 @@ const title = (b: Block): string | null => {
 };
 
 export const previewBlocks = (r: AskResponse): BlockPreview[] => {
-  const byId = new Map(r.claims.map((c) => [c.id, c]));
+  const known = new Set(r.claims.map((c) => c.id));
   return r.blocks
     .filter((b) => b.view !== 'not_found')
     .map((b) => ({
       view: b.view,
       title: title(b),
-      claims: [...new Set(blockClaimIds(b))].flatMap((id) => byId.get(id) ?? []),
+      claimIds: [...new Set(blockClaimIds(b))].filter((id) => known.has(id)),
     }));
 };

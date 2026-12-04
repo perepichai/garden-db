@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quotaHint, questionsWord, resetTime } from './ask-copy';
+import { quotaHint, questionsWord, resetTime, sourcesLabel } from './ask-copy';
 
 const quota = {
   user_remaining: 17,
@@ -37,5 +37,17 @@ describe('AI page copy', () => {
     expect(quotaHint({ ...quota, global_exhausted: true }, 'UTC')).toBe(
       'Сьогодні AI-відповіді закінчились для всіх. Нові будуть о 00:00.',
     );
+  });
+});
+
+describe('sourcesLabel (source chip, uk plurals, no bare numbers)', () => {
+  it('says «джерело» for one and counts the rest', () => {
+    expect(sourcesLabel(1)).toBe('джерело');
+    expect(sourcesLabel(2)).toBe('2 джерела');
+    expect(sourcesLabel(4)).toBe('4 джерела');
+    expect(sourcesLabel(5)).toBe('5 джерел');
+    expect(sourcesLabel(11)).toBe('11 джерел');
+    expect(sourcesLabel(21)).toBe('21 джерело');
+    expect(sourcesLabel(22)).toBe('22 джерела');
   });
 });

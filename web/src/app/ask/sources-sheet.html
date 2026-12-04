@@ -1,0 +1,41 @@
+<!-- The backdrop click is a pointer shortcut only: keyboard users close with Esc (native <dialog>) or «Закрити». -->
+<!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
+<dialog
+  #dialog
+  class="m-0 mt-auto max-h-[85dvh] w-full max-w-none rounded-t-card border border-line bg-surface p-0 text-ink backdrop:bg-scrim md:m-auto md:max-w-md md:rounded-card"
+  [attr.aria-labelledby]="titleId"
+  data-testid="sources-sheet"
+  (click)="onDialogClick($event)"
+  (close)="closed.emit()"
+>
+  <div class="p-4">
+    <header class="flex items-center justify-between gap-3">
+      <h2 [id]="titleId" class="m-0 text-lg">Звідки це</h2>
+      <button type="button" class="btn px-3 py-1.5" (click)="close()">Закрити</button>
+    </header>
+    <ul class="mt-3 grid list-none gap-3 p-0">
+      @for (s of sources(); track s.id) {
+        <li class="rounded-card border border-line px-3 py-2.5" data-testid="source">
+          @if (s.title) {
+            <p class="m-0 font-semibold">{{ s.title }}</p>
+          }
+          <p class="m-0 text-sm text-muted">{{ s.meta }}</p>
+          @if (s.summary; as summary) {
+            <p class="my-2 wrap-anywhere" data-testid="source-summary">
+              <span class="font-semibold">Коротко:</span> {{ summary }}
+            </p>
+          }
+          @if (s.href) {
+            <a
+              [href]="s.href"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="source-link"
+              >{{ s.linkText }}</a
+            >
+          }
+        </li>
+      }
+    </ul>
+  </div>
+</dialog>
