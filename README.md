@@ -305,6 +305,19 @@ the first deploy and recorded in the PR.
 
 Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `functions-ci`.
 
+## UI block catalog (shared by `ask` and the web app)
+
+`supabase/functions/_shared/ui-catalog/` is the single source of truth for «Запитати AI» answers (CLAUDE.md «Agentic UI
+v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block's props, `SourceRef`), `validate.ts` (the
+"drop, do not fail" rules, used by the server on the model's output and by the client on the response),
+`catalog.config.ts` (limits) and `fixtures.ts` (PLACEHOLDER responses for UI work: no real facts or sources).
+
+- Node: tested by `npm run test:functions` (zod comes from the root `package.json`).
+- Web: imported as `@ui-catalog/*` (path in `web/tsconfig.json`; `zod` is mapped to `web/node_modules/zod`, so web CI
+  needs only `web/` dependencies). Both copies of zod are pinned to the same exact version: upgrade them together.
+- Deno (Edge Functions): the function's `deno.json` maps `zod` to `npm:zod@<same version>` (added with `ask`).
+- Import zod as `import * as z from 'zod'`: with `import { z }` the bundle was about 3x larger (95 vs 30 KB gzip).
+
 ## Pre-deploy checklist (must be done before the first public deploy)
 
 Owner decision (2026-12-04): these items from the security re-review are deferred; nothing is public until each is done.
@@ -434,6 +447,9 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
 - **ВСЛ-2.2 is a separate rootstock** from ВСЛ-2 (the channel's own reply says so); never a spelling variant.
 - **Synonyms** mean the same thing under different spellings. Broader/narrower terms (class → member) are not synonyms; a
   `broader_term` relation may come later.
+- **Validation library: zod 4 (MIT)**, owner decision 2026-12-04: one schema set gives runtime validation in `ask` and
+  in the browser, plus the JSON Schema for the model's structured output. Cost: about 30 KB gzip in the web bundle once
+  the answer page uses it (measured with esbuild on `validate.ts`).
 - `handbook.md` of source #1 was written by the owner with an AI assistant from the same data: it only seeds the
   `disputes` table and is never AI evidence.
 
