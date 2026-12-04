@@ -364,7 +364,7 @@ one model call and the server-side validation of its reply. The site still uses 
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota) and `20261204140000` (retrieval) are applied; `20261204150000` (ai_log) and `20261204160000` (dispute review) are not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  `20261204130000` (quota), `20261204140000` (retrieval) and `20261204150000` (ai_log) are applied; `20261204160000` (dispute review) is not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ## Contradictions (disputes)
 
