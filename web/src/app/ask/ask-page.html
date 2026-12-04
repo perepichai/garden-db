@@ -35,7 +35,7 @@
       <p class="notice" data-testid="limited">{{ limitText() }}</p>
     }
     @case ('error') {
-      <p class="notice" data-testid="unavailable">Зараз не вдалося отримати відповідь.</p>
+      <p class="notice" data-testid="ai-unavailable">{{ unavailableText }}</p>
     }
     @case ('done') {
       @if (store.response(); as r) {
@@ -44,3 +44,8 @@
     }
   }
 </section>
+
+<!-- Outside the live region above: the results list announces itself (its own aria-live). -->
+@if (fallback()) {
+  <gdb-fallback-search class="mt-4" [question]="store.question()" />
+}

@@ -25,6 +25,12 @@ export const USER_LIMIT = (time: string): string =>
 export const GLOBAL_LIMIT = (time: string): string =>
   `Сьогодні AI-відповіді закінчились для всіх. Нові будуть о ${time}.`;
 
+/** The message above the fallback search when a limit is reached: the limit text + what is shown instead. */
+export const limitFallback = (limitText: string): string =>
+  `${limitText} А поки ось матеріали за вашим запитом.`;
+export const AI_UNAVAILABLE =
+  'Зараз не вдалося отримати відповідь. Ось матеріали за вашим запитом.';
+
 /** The hint under the field: «Сьогодні ще N питань», or the limit text once nothing is left. */
 export const quotaHint = (q: Quota, timeZone?: string): string => {
   const time = resetTime(q.resets_at, timeZone);
