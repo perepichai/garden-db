@@ -1,6 +1,8 @@
 // PLACEHOLDER `ask` responses for UI development and tests (FixtureAnswerSource, unit tests). Deliberately NOT real
 // content: no agronomic facts, no real varieties, no real sources, example.org links. One fixture per status and per
 // block view. Every fixture must pass askResponseSchema and survive parseAskResponse unchanged (tested).
+// Never shipped to users: web/scripts/check-bundle.mjs fails the production build check if «Заглушка» or
+// example.org/media/ appear in the bundle, so keep these markers here and out of app code.
 import type { AskResponse, Quota, SourceRef } from './schemas.ts';
 
 const quota: Quota = {

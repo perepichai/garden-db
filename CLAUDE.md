@@ -258,7 +258,7 @@ Two independent tracks. Frontend PRs work against fixtures (no AI keys, no quota
 | 1 | `feat/ui-catalog-schemas` | `supabase/functions/_shared/ui-catalog/`: schemas + placeholder fixtures + tests (in `functions-ci`); web path mapping + one web test importing them. zod 4: check the license, add the `functions-ci` install step, report bundle size before/after |
 | 2 | `feat/web-tokens-icons` | tokens `ai`, `src`, `note`, `scrim`; `.block-card`, `.src-chip`, `.note`, `.btn-ask`; sparkle icon (own SVG) |
 | 3 | `refactor/web-search-results` | extract `search-results` from `search-page` on the current gate API (rows, degraded note, 429, unavailable), no behavior change; remove the takedown link from cards; narrow `snippet_kind` |
-| 4 | `feat/web-ask-page` | `AnswerSource` + `FixtureAnswerSource`, signals store, `ask-page` at `#/`, `search-page` moved to `#/search` (unlinked), `ask-form`, quota hint, loading/error/limited states, `sessionStorage` restore |
+| 4 | `feat/web-ask-page` | `AnswerSource` + `FixtureAnswerSource` (dev-only: a `*.dev.ts` provider swapped in by the development `fileReplacements`; the production build gets no fixtures, checked by `npm run check:bundle` in web-ci), signals store, `ask-page` at `#/`, `search-page` moved to `#/search` (unlinked), `ask-form`, quota hint, loading/error/limited states, `sessionStorage` restore |
 | 5 | `feat/web-claims-sources` | `AnswerContext`, `claim`, `source-chip` (uk plurals), `sources-sheet` |
 | 6 | `feat/web-block-registry` | registry + `block-host` (`ngComponentOutlet`, lazy) + `answer`, `not_found`; registry↔schema test |
 | 7 | `feat/web-blocks-structured` | `comparison`, `variety_card`, `value_list`, `disputes` |

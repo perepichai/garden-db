@@ -317,9 +317,14 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
   needs only `web/` dependencies). Both copies of zod are pinned to the same exact version: upgrade them together.
 - Deno (Edge Functions): the function's `deno.json` maps `zod` to `npm:zod@<same version>` (added with `ask`).
 - Import zod as `import * as z from 'zod'`: with `import { z }` the bundle was about 3x larger (95 vs 30 KB gzip).
-- Import extensions: inside `web/` import WITHOUT `.ts` (enforced by ESLint `no-restricted-imports`);
-  `allowImportingTsExtensions` in `web/tsconfig.json` exists only because the shared catalog files import each other with
-  `.ts` (needed by Node and Deno).
+- Import extensions: inside `web/` import WITHOUT `.ts`, relative paths and `@ui-catalog/*` alike (enforced by ESLint
+  `@typescript-eslint/no-restricted-imports`); `allowImportingTsExtensions` in `web/tsconfig.json` exists only because the
+  shared catalog files import each other with `.ts` (needed by Node and Deno).
+- Fixtures never ship to users. In `web/`, `@ui-catalog/fixtures` may be imported only by `*.spec.ts` and by dev-only
+  `*.dev.ts` files that the development build swaps in through `fileReplacements` (ESLint; type-only imports are fine).
+  web-ci then runs `npm run check:bundle` (`web/scripts/check-bundle.mjs`) on the production build: it fails if the
+  fixtures text («Заглушка», `example.org/media/`) is found in any bundle file, so a lazy `import()` is caught too.
+  Keep those markers in `fixtures.ts` and never use them in app code.
 - A test fails if the zod versions in `package.json` and `web/package.json` differ.
 - `SourceRef.summary`: `null` or `''` (empty key_facts) is a valid state, never a reason to drop a source; the UI then
   hides the «Коротко:» label. The text is cut by `truncateSummary()`, which mirrors the SQL `kf_prefix` (tested against

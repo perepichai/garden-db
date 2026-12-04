@@ -29,3 +29,5 @@ jobs:
       - run: npm run format:check
       - run: npm test -- --no-watch
       - run: npm run build
+      # placeholder fixtures of the UI catalog must never ship (scripts/check-bundle.mjs)
+      - run: npm run check:bundle
