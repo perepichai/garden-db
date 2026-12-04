@@ -49,14 +49,16 @@ export interface Dispute {
 export interface ContextEntry {
   doc: ContextDoc;
   source_ids: number[];
+  /** SourceRef of each of `source_ids`, same order. */
+  refs: SourceRef[];
 }
 
 export interface Retrieval {
   /** Found records first, in search rank order, then the neighbouring fragments. Only citable records. */
   context: ContextEntry[];
-  /** SourceRef of every FOUND record, in rank order (a neighbour becomes a source only when it is cited, PR 11). */
-  sources: SourceRef[];
   disputes: Dispute[];
+  /** The vocabulary rows, to check the names the model writes. */
+  synonyms: SynonymRow[];
   hints: EntityHint[];
   vectors: QueryVector['vectors'];
 }
@@ -70,24 +72,29 @@ const readContext = (reply: unknown): { documents: ContextDoc[]; disputes: Dispu
 };
 
 /** Orders the records (search rank, then neighbours by the rank of what they surround) and merges identical texts. */
-export const buildContext = (ranked: readonly number[], documents: readonly ContextDoc[]): Pick<Retrieval, 'context' | 'sources'> => {
+export const buildContext = (ranked: readonly number[], documents: readonly ContextDoc[]): ContextEntry[] => {
   const rank = new Map(ranked.map((id, i) => [id, i]));
   const rankOf = (id: number): number => rank.get(id) ?? ranked.length;
   const place = (d: ContextDoc): number => (d.neighbor_of === null ? rankOf(d.id) : ranked.length + 1 + Math.min(...d.neighbor_of.map(rankOf)));
   const ordered = [...documents].sort((a, b) => place(a) - place(b) || a.id - b.id);
 
   const byHash = new Map<string, ContextEntry>();
-  const sources: SourceRef[] = [];
   for (const doc of ordered) {
     const ref = toSourceRef(doc);
     if (!ref) continue;
-    if (doc.neighbor_of === null) sources.push(ref);
     const same = byHash.get(doc.content_hash);
-    if (same) same.source_ids.push(doc.id);
-    else byHash.set(doc.content_hash, { doc, source_ids: [doc.id] });
+    if (same) {
+      same.source_ids.push(doc.id);
+      same.refs.push(ref);
+    } else byHash.set(doc.content_hash, { doc, source_ids: [doc.id], refs: [ref] });
   }
-  return { context: [...byHash.values()], sources };
+  return [...byHash.values()];
 };
+
+/** `ask` needs both provider keys; a missing Groq key only removes the fallback. */
+export interface AskDeps extends VectorDeps {
+  env: VectorDeps['env'] & { groqKey: string };
+}
 
 export const retrieve = async (
   deps: VectorDeps,
@@ -112,8 +119,9 @@ export const retrieve = async (
     // hints are optional: a failure costs the model a hint, not the user an answer
     select(`synonyms?select=entity_type,canonical,variants&order=id&limit=${cfg.maxSynonymRows}`).catch(() => []),
   ]);
-  const hints = findEntities(norm.display, Array.isArray(synonyms) ? (synonyms as SynonymRow[]) : [], cfg.maxHints);
-  const base = { hints, vectors: vector.vectors };
+  const vocabulary = Array.isArray(synonyms) ? (synonyms as SynonymRow[]) : [];
+  const hints = findEntities(norm.display, vocabulary, cfg.maxHints);
+  const base = { hints, synonyms: vocabulary, vectors: vector.vectors };
 
   const rows = await rpc('search_documents', {
     query_text: norm.display,
@@ -123,8 +131,8 @@ export const retrieve = async (
   });
   if (!Array.isArray(rows)) throw new Unavailable();
   const ranked = rows.map((r) => (r as { id?: unknown } | null)?.id).filter(isId).slice(0, cfg.topK);
-  if (ranked.length === 0) return { ...base, context: [], sources: [], disputes: [] };
+  if (ranked.length === 0) return { ...base, context: [], disputes: [] };
 
   const found = readContext(await rpc('ask_context', { p_ids: ranked, p_neighbors: cfg.neighbors }));
-  return { ...base, ...buildContext(ranked, found.documents), disputes: found.disputes };
+  return { ...base, context: buildContext(ranked, found.documents), disputes: found.disputes };
 };

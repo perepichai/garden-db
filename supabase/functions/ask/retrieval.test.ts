@@ -73,7 +73,7 @@ test('source refs: summary cut like the search snippet, empty summary valid, no 
 });
 
 test('context: search rank order, neighbours last, identical texts once with both ids, uncitable records dropped', () => {
-  const r = buildContext(
+  const context = buildContext(
     [30, 10, 20],
     [
       doc(9, { neighbor_of: [10] }),
@@ -84,8 +84,8 @@ test('context: search rank order, neighbours last, identical texts once with bot
       doc(40, { url: null }),
     ],
   );
-  assert.deepEqual(r.context.map((e) => [e.doc.id, e.source_ids]), [[30, [30, 20]], [10, [10]], [29, [29]], [9, [9]]]);
-  assert.deepEqual(r.sources.map((s) => s.id), [30, 10, 20]); // found records only
+  assert.deepEqual(context.map((e) => [e.doc.id, e.source_ids]), [[30, [30, 20]], [10, [10]], [29, [29]], [9, [9]]]);
+  assert.deepEqual(context[0]!.refs.map((s) => s.id), [30, 20]);
 });
 
 const ok = (b: unknown): Response => new Response(JSON.stringify(b));
@@ -97,6 +97,10 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
   let gemini = 0;
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const u = String(url);
+    if (u.includes(':generateContent')) {
+      const reply = { claims: [{ id: 'c1', text: 'Коротке твердження.', source_ids: [1], qualifier: null }], blocks: [{ view: 'answer', props: { claim_ids: ['c1'], emphasis: null } }] };
+      return ok({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 } });
+    }
     if (u.includes('generativelanguage')) {
       gemini++;
       return o.gemini ? new Response('no', { status: o.gemini }) : ok({ embedding: { values: vector } });
@@ -120,7 +124,7 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
     }
   }) as typeof fetch;
   const handler = createHandler({
-    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'k', hmacSecret: 's', geminiKey: 'g', extraOrigins: [] },
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'k', hmacSecret: 's', geminiKey: 'g', groqKey: '', extraOrigins: [] },
     fetch: fakeFetch,
     log: (e) => logs.push(e),
   });
@@ -133,12 +137,12 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
   return { ask, call, calls, logs, gemini: () => gemini };
 };
 
-test('retrieval: quota first, then the ask budget, a server-built search, context; sources are the found records', async () => {
+test('retrieval: quota first, then the ask budget, a server-built search, context; the answer cites what was given', async () => {
   const t = setup();
   const r = await t.ask();
-  assert.equal(r.status, 'not_found'); // no model yet
-  assert.deepEqual(r.claims, []);
-  assert.deepEqual(r.sources.map((s) => s.id), [2, 1]);
+  assert.equal(r.status, 'ok');
+  assert.deepEqual(r.claims.map((c) => c.source_ids), [[2]]); // source number 1 = the first found record
+  assert.deepEqual(r.sources.map((s) => s.id), [2]);
   assert.equal(r.sources[0]!.time, '12:34');
   assert.equal(t.calls[0]!.name, 'ask_quota_reserve');
   const b = gateConfig.embedding.budget;
@@ -152,7 +156,8 @@ test('retrieval: quota first, then the ask budget, a server-built search, contex
   assert.deepEqual(t.call('ask_context')!.args, { p_ids: [2, 1], p_neighbors: aiConfig.ask.retrieval.neighbors });
   assert.equal(t.gemini(), 1);
   const log = t.logs.at(-1)!;
-  assert.deepEqual([log.vectors, log.sources, log.context, log.hints], ['fresh', 2, 3, 2]);
+  assert.deepEqual([log.vectors, log.sources, log.context, log.hints, log.provider], ['fresh', 1, 3, 2, 'gemini']);
+  assert.deepEqual(t.call('ask_log_add')!.args, { p_question: 'Саммит на ВСЛ-2', p_source_ids: [2], p_provider: 'gemini', p_not_found: false, p_name_flag: false });
   assert.ok(!JSON.stringify([t.logs, r]).includes('Текст-заглушка'));
   assert.ok(!JSON.stringify(t.logs).includes('Саммит'));
 });
@@ -164,7 +169,7 @@ test('config: the top-k fits the response and the ask budget fits the daily tota
 
 test('no vector (budget or provider trouble): full-text + trigram search; a transient failure releases the ask budget', async () => {
   const spent = setup({ reserve: 'budget' });
-  assert.equal((await spent.ask()).sources.length, 2);
+  assert.equal((await spent.ask()).sources.length, 1);
   assert.equal(spent.call('search_documents')!.args.query_embedding, null);
   assert.equal(spent.gemini(), 0);
   const down = setup({ gemini: 500 });
@@ -186,7 +191,7 @@ test('nothing found: not_found without sources and without a context call', asyn
 
 test('missing hints cost nothing; a failed retrieval answers ai_unavailable with the quota state', async () => {
   const noHints = setup({ synonyms: () => new Response('x', { status: 500 }) });
-  assert.equal((await noHints.ask()).sources.length, 2);
+  assert.equal((await noHints.ask()).sources.length, 1);
   for (const context of [() => new Response('boom', { status: 500 }), () => ok({ nope: 1 })]) {
     const t = setup({ context });
     const r = await t.ask();

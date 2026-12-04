@@ -2,6 +2,44 @@
 // imported by the Node maintenance scripts AND by Supabase Edge Functions (Deno).
 // Changing the embedding model/dimensions/version means: new migration for the column, re-run `embed`.
 
+/** One generation provider of `ask`, in fallback order. */
+export interface ProviderConfig {
+  id: 'gemini' | 'groq';
+  model: string;
+  inputBudgetTokens: number; // instructions + schema + sources + question
+  maxOutputTokens: number; // <= 800 (CLAUDE.md Stage 3)
+  charsPerToken: number; // conservative estimate for Cyrillic text (see README «AI answers»)
+  thinking: 'minimal' | 'low';
+  timeoutMs: number;
+  /** Free-tier limits as read from the provider's docs on 2026-12-04; null = not published. */
+  limits: { rpm: number | null; rpd: number | null; tpm: number | null; tpd: number | null };
+}
+
+const providers: readonly ProviderConfig[] = [
+  {
+    id: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    inputBudgetTokens: 12_000,
+    maxOutputTokens: 800,
+    charsPerToken: 3,
+    thinking: 'minimal',
+    timeoutMs: 20_000,
+    // The docs publish NO per-model free-tier numbers: they are shown per project in AI Studio (aistudio.google.com/rate-limit).
+    limits: { rpm: null, rpd: null, tpm: null, tpd: null },
+  },
+  {
+    id: 'groq',
+    model: 'openai/gpt-oss-120b',
+    // 8,000 tokens per minute: input + 800 output has to stay under it, with a margin for the estimate
+    inputBudgetTokens: 6000,
+    maxOutputTokens: 800,
+    charsPerToken: 2.9, // measured 3.0-3.4 with o200k_base on real contexts
+    thinking: 'low',
+    timeoutMs: 20_000,
+    limits: { rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 },
+  },
+];
+
 export const aiConfig = {
   embedding: {
     provider: 'gemini',
@@ -31,5 +69,15 @@ export const aiConfig = {
       maxHints: 12, // known entities named in the question, passed to the model
       maxSynonymRows: 1000, // the PostgREST row cap; the vocabulary is far smaller
     },
+    // What of each record goes into the model's context (characters)
+    context: {
+      summaryChars: 600,
+      questionChars: 200,
+      excerptChars: 700, // of text_clean: never the full text
+      neighbourTopHits: 3, // previous / next fragments only for the first N transcript hits, while the budget allows
+    },
+    promptMaxClaims: 7, // asked of the model: 4 Ukrainian claims took 471 of the 800 output tokens
+    maxVerbatimWords: 20, // a claim repeating this many words in a row of a source is dropped
+    providers,
   },
 } as const;

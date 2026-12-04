@@ -305,16 +305,15 @@ the first deploy and recorded in the PR.
 
 Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `functions-ci`.
 
-## AI answers (Edge Function `ask`) — no model yet, not deployed
+## AI answers (Edge Function `ask`) — not deployed
 
-`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B). So far: the gate, the daily quota,
-retrieval and the response contract. There is **no LLM yet**: a question that gets a reservation answers `not_found`,
-with the found records in `sources`, and the reservation is counted. Do not open it to the public in this state.
+`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B): the gate, the daily quota, retrieval,
+one model call and the server-side validation of its reply. The site still uses fixtures (PR 12 connects it).
 
 - **Request** `POST /functions/v1/ask` `{ "question": "..." }` (at most 4 KB, question 1..500 characters).
   **Response**: `AskResponse` of the shared UI catalog, always with `quota { user_remaining, user_limit,
-  global_exhausted, resets_at }`; status `user_limit_reached`, `global_limit_reached`, (for now) `not_found`, or
-  `ai_unavailable` when retrieval fails after the reservation. Errors before a reservation are generic
+  global_exhausted, resets_at }`; status `ok`, `not_found`, `user_limit_reached`, `global_limit_reached`, or
+  `ai_unavailable` when retrieval or every provider fails after the reservation. Errors before a reservation are generic
   (`400/403/405/413/503`); an invalid request counts nothing.
 - **Quota**: 20 questions per user and 150 answers in total per UTC day (temporary; only in `_shared/ai.config.ts` →
   `ask.quota`). `ask_quota_reserve` (service role only, migration `20261204130000`) checks and counts both in one
@@ -334,13 +333,38 @@ with the found records in `sources`, and the reservation is counted. Do not open
   4. records with identical text (`content_hash`) are one context block citing all of them; a record without an `https`
      link is dropped, since nothing could cite it;
   5. entity hints: variety / rootstock / product / term names of the `synonyms` table found in the question.
-  `sources` lists the found records only; a neighbouring fragment becomes a source when the model cites it (PR 11).
-  The log has counts only.
+- **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.providers`): counted in estimated tokens
+  (characters / `charsPerToken`) per provider, instructions and schema included. Found records go in search rank order,
+  each as summary line (600 chars) + question (200) + excerpt of the text (700), never the full text; the first record
+  that does not fit ends the list. Previous / next fragments only around the first 3 transcript hits, while room is
+  left. Identical texts are one source number that cites all their records.
+  | provider | model | input budget | max output | measured on 11 queries (2026-12-04) |
+  |---|---|---|---|---|
+  | Gemini (first) | `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens |
+  | Groq (fallback) | `openai/gpt-oss-120b` | 6,000 | 800 | 9–15 of 15 found, almost no neighbours; 4.6–5.1K tokens |
+- **Free-tier limits** (official docs, read 2026-12-04): Google publishes **no** per-model free numbers; they are shown
+  per project at `aistudio.google.com/rate-limit` (read only; do not click «Set up billing» / «Upgrade»). Free-tier
+  content is used to improve Google products. Groq, `gpt-oss-120b`: 30 requests/minute, 1,000/day, **8,000
+  tokens/minute, 200,000/day** (confirm on the account's Limits page). So the fallback carries about **one question a
+  minute and some 35 a day**, not 1,000.
+- **Structured output** (`ask/provider-schema.ts`): derived from the zod schema; `oneOf` → `anyOf`, `const` → one-value
+  `enum`, every property required (optional ones nullable), `additionalProperties: false`, no length keywords. Gemini:
+  `generationConfig.responseFormat.text.schema`; Groq: `response_format.json_schema` with `strict: true`. The reply is
+  always validated with zod afterwards. Verified with one real call: Gemini yes; **Groq not yet** (no key).
+- **Probe** (spends one real request): `node --env-file=.env scripts/llm-probe.ts <gemini|groq>`, invented sources only.
+- **Server validation** (`ask/answer.ts`): only source numbers given to that call; claims repeating 20 words in a row of
+  a source are dropped; markup and links stripped from all model text; variety / comparison / list names checked against
+  the vocabulary or the cited sources; «disputed» needs two different texts or a published dispute; missing variety
+  attributes are added as `not_found` with labels from `_shared/crops.config.ts`; at most 15 sources. A block that
+  fails these checks keeps its claims as a plain answer.
+- **ai_log** (migration `20261204150000`, service role only): question (e-mails, phones and handles removed), cited
+  record ids, provider, `not_found`, `name_flag` (a generic pattern matched the answer; nothing is rewritten), time.
+  No IP, no user id. The function log has codes and counts only.
 - **Deno**: `supabase/functions/ask/deno.json` maps `zod` to `npm:zod@4.6.7` (checked with `deno check` and `deno run`
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
-  → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota) is applied; `20261204140000` (retrieval) is not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
+  `20261204130000` (quota) is applied; `20261204140000` (retrieval) and `20261204150000` (ai_log) are not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ## UI block catalog (shared by `ask` and the web app)
 
@@ -373,8 +397,8 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
   hides the «Коротко:» label. The text is cut by `truncateSummary()`, which mirrors the SQL `kf_prefix` (tested against
   values produced by the live SQL), so «коротко» is the same in search and in AI answers. `catalogConfig.summaryChars`
   must equal `settings.search.snippet_chars` (260).
-- `modelOutputJsonSchema()` is NOT yet verified with Gemini / Groq structured output, and free-text fields written by the
-  model are checked on shape only: both are planned for PR 11 (CLAUDE.md Design notes → «UI catalog follow-ups»).
+- The providers get a derived schema (see «AI answers» → «Structured output»); the checks of the model's free text live
+  in `ask/answer.ts`.
 
 ## Pre-deploy checklist (must be done before the first public deploy)
 
