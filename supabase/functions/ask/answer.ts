@@ -3,12 +3,13 @@
 // from config. A fact survives only as a claim with sources.
 import { cropAttributes } from '../_shared/crops.config.ts';
 import { catalogConfig as c } from '../_shared/ui-catalog/catalog.config.ts';
-import { blockClaimIds, type AskResponse, type Block, type Claim, type ModelBlock, type SourceRef } from '../_shared/ui-catalog/schemas.ts';
+import { blockClaimIds, type AskResponse, type Block, type Claim, type Clarification, type ModelBlock, type SourceRef } from '../_shared/ui-catalog/schemas.ts';
 import { normalizeModelOutput, normalizeResponse } from '../_shared/ui-catalog/validate.ts';
 import { excerpt } from './context.ts';
 import type { SynonymRow } from './entities.ts';
 import { dropNulls } from './provider-schema.ts';
 import type { ContextEntry, Dispute } from './retrieval.ts';
+import { toSourceRef } from './sources.ts';
 import { copiesSource, nameFlag, plainText, words } from './text.ts';
 
 export interface Grounding {
@@ -127,13 +128,22 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
   const cited = (ids: readonly string[]): number[] => ids.flatMap((id) => claims.get(id)?.source_ids ?? []);
   /** «disputed» needs two claims resting on two different texts (or a published dispute, below). */
   const differ = (ids: readonly string[]): boolean => new Set(ids).size >= 2 && new Set(cited(ids).map((s) => hashOf.get(s))).size >= 2;
-  const published = new Set(g.disputes.map((d) => d.id));
+  // only an OPEN dispute is a conflict; a settled one is answered by its resolution line (clarifications below)
+  const open = g.disputes.filter((d) => d.status === 'open');
+  const settled = g.disputes.filter((d) => d.status !== 'open' && !!d.resolution);
+  const published = new Set(open.map((d) => d.id));
+  const touches = (d: Dispute, sources: ReadonlySet<number>): boolean => d.document_ids.some((id) => sources.has(id));
   const underDispute = (ids: readonly string[]): boolean => {
     const sources = new Set(cited(ids));
-    return g.disputes.some((d) => d.document_ids.some((id) => sources.has(id)));
+    return open.some((d) => touches(d, sources));
+  };
+  const isSettled = (ids: readonly string[]): boolean => {
+    const sources = new Set(cited(ids));
+    return !underDispute(ids) && settled.some((d) => touches(d, sources));
   };
   type Status = 'confirmed' | 'conditional' | 'disputed' | 'not_found';
-  const status = (s: Status, ids: readonly string[]): Status => (s === 'disputed' && !differ(ids) && !underDispute(ids) ? 'confirmed' : s);
+  const status = (s: Status, ids: readonly string[]): Status =>
+    s === 'disputed' && (isSettled(ids) || (!differ(ids) && !underDispute(ids))) ? 'confirmed' : s;
   const merge = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])].slice(0, c.maxClaimsPerRef);
 
   /** A block whose frame cannot be trusted keeps its claims, as plain paragraphs. */
@@ -209,7 +219,8 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
         // a published dispute counts only when it is about the records these positions cite
         const on = new Set(cited(all));
         const dispute_ids = b.props.dispute_ids?.filter((id) => g.disputes.some((d) => d.id === id && published.has(id) && d.document_ids.some((x) => on.has(x))));
-        if (positions.length < c.disputePositions.min || (!dispute_ids?.length && !differ(all))) return asAnswer(b);
+        const onlySettled = !dispute_ids?.length && (isSettled(all) || !!b.props.dispute_ids?.some((id) => settled.some((d) => d.id === id)));
+        if (positions.length < c.disputePositions.min || onlySettled || (!dispute_ids?.length && !differ(all))) return asAnswer(b);
         return { view: 'disputes', props: { topic: b.props.topic, positions, ...(dispute_ids?.length ? { dispute_ids } : {}) } };
       }
     }
@@ -222,10 +233,27 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
   if (n.status === 'not_found') return notFound(n.blocks[0]?.view === 'not_found' ? n.blocks[0].props.reason : 'insufficient');
   let blocks = n.blocks.map(shape).filter((b): b is Block => b !== null);
 
-  // at most maxSources sources in one response: later claims lose the extra ones (and drop when none is left)
   const used = new Set(blocks.flatMap(blockClaimIds));
-  const kept: Claim[] = [];
   const sources = new Map<number, SourceRef>();
+  // settled disputes the answer touches (a cited record, or the model naming one): their line and its records first,
+  // so the source cap never drops a clarification
+  const citedByAnswer = new Set(cited([...used]));
+  const named = new Set(n.blocks.flatMap((b) => (b.view === 'disputes' ? (b.props.dispute_ids ?? []) : [])));
+  const clarifications: Clarification[] = settled
+    .filter((d) => named.has(d.id) || touches(d, citedByAnswer))
+    .slice(0, c.maxClarifications)
+    .flatMap((d) => {
+      const carrying = (d.resolution_documents ?? []).flatMap((doc) => toSourceRef({ ...doc, neighbor_of: null }) ?? []);
+      const found = d.document_ids.filter((id) => citedByAnswer.has(id)).flatMap((id) => refs.get(id) ?? []);
+      const list = (carrying.length ? carrying : found).slice(0, c.maxSourcesPerClaim);
+      const line = plainText(d.resolution!).slice(0, c.maxClaimChars);
+      if (list.length === 0 || !line) return [];
+      for (const ref of list) sources.set(ref.id, ref);
+      return [{ dispute_id: d.id, status: d.status as Clarification['status'], text: line, source_ids: list.map((x) => x.id) }];
+    });
+
+  // at most maxSources sources in one response: later claims lose the extra ones (and drop when none is left)
+  const kept: Claim[] = [];
   for (const claim of n.claims.filter((x) => used.has(x.id))) {
     const ids = claim.source_ids.filter((id) => sources.has(id) || sources.size < c.maxSources);
     for (const id of ids) {
@@ -252,5 +280,8 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
       return [];
     }),
   ];
-  return { answer: { status: 'ok', claims: kept, blocks, sources: [...sources.values()] }, nameFlag: nameFlag(freeText) };
+  return {
+    answer: { status: 'ok', claims: kept, blocks, sources: [...sources.values()], ...(clarifications.length ? { clarifications } : {}) },
+    nameFlag: nameFlag(freeText),
+  };
 };

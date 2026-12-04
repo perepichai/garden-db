@@ -1,7 +1,9 @@
 import { Component, computed, input, signal, viewChild } from '@angular/core';
-import type { AskResponse, Claim, SourceRef } from '@ui-catalog/schemas';
+import type { AskResponse, Claim, Clarification, SourceRef } from '@ui-catalog/schemas';
 import { AnswerContext } from './answer-context';
+import { CLARIFIED } from './ask-copy';
 import { BlockHost } from './blocks/block-host';
+import { SourceChip } from './source-chip';
 import { SourceView, toSourceView } from './source-view';
 import { SourcesSheet } from './sources-sheet';
 
@@ -11,7 +13,7 @@ import { SourcesSheet } from './sources-sheet';
  */
 @Component({
   selector: 'gdb-answer-view',
-  imports: [BlockHost, SourcesSheet],
+  imports: [BlockHost, SourceChip, SourcesSheet],
   providers: [{ provide: AnswerContext, useExisting: AnswerView }],
   templateUrl: './answer-view.html',
 })
@@ -38,6 +40,13 @@ export class AnswerView extends AnswerContext {
     this.trigger = trigger;
     this.sheetSources.set(this.sourcesOf(claim).map(toSourceView));
     this.sheet().show();
+  }
+
+  protected readonly clarified = CLARIFIED;
+
+  /** The sheet lists the records of the clarification line, like a claim's. */
+  protected showClarification(x: Clarification, trigger: HTMLElement): void {
+    this.showSources({ id: `clarification-${x.dispute_id}`, text: x.text, source_ids: x.source_ids }, trigger);
   }
 
   /** Focus goes back to the chip that opened the sheet. */

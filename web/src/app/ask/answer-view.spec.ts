@@ -175,3 +175,20 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
     }
   });
 });
+
+describe('AnswerView clarifications', () => {
+  it('shows a settled dispute as clarified, with its sources, not as a conflict', async () => {
+    const base = fixtures.answer as AskResponse;
+    const id = base.sources[0].id;
+    const { el, openChip, sheet, chips } = await render({
+      ...base,
+      clarifications: [{ dispute_id: 1, status: 'resolved', text: 'Уточнене значення', source_ids: [id] }],
+    });
+    const box = el.querySelector('[data-testid="clarification"]')!;
+    expect(box.textContent).toContain('Уточнено автором:');
+    expect(box.textContent).toContain('Уточнене значення');
+    expect(el.textContent).not.toContain('Джерела кажуть різне');
+    await openChip(chips().findIndex((c) => box.contains(c)));
+    expect(sheet()?.hasAttribute('open')).toBe(true);
+  });
+});

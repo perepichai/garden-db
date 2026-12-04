@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { disputesSql } from './lib/disputes-sql.ts';
 
 const sourceId = process.argv[2];
 const dryRun = process.argv.includes('--dry-run');
@@ -103,23 +104,8 @@ const dupUpdates = docs.filter((d) => d.duplicate_of).map((d) =>
  where h.source_id = ${sid} and h.source_doc_id = ${str(d.source_doc_id)} and k.source_id = ${sid} and k.source_doc_id = ${str(d.duplicate_of)};`);
 if (dupUpdates.length) stmts.push({ name: '04_duplicates', sql: dupUpdates.join('\n') });
 
-// disputes (+ links to the documents they refer to)
-if (disputes.length) {
-  const dRows = disputes.map((d: any) =>
-    `(${str(d.topic)}, ${str(d.crop)}, ${json(d.versions.map((v: any) => ({ ...v, source_id: sourceId, handbook_section: d.section })))}, ${str(d.status)})`);
-  stmts.push({
-    name: '05_disputes',
-    sql: `insert into public.disputes (topic, crop, versions, status) values\n${dRows.join(',\n')}
-on conflict (topic, coalesce(crop, '')) do update set versions = excluded.versions;
-${disputes.map((d: any) => `insert into public.dispute_documents (dispute_id, document_id)
-select dd.id, x.id from public.disputes dd join public.documents x on x.source_id = ${sid}
- and ( (x.legacy_no = any(${arr(d.answer_nos)}) and x.doc_type in ('answer', 'author_comment'))
-    or (x.doc_type = 'transcript' and not x.is_hidden and x.media_id in
-        (select v.id from public.videos v where v.source_id = ${sid} and v.source_media_id = any(${arr(d.video_ids)}))) )
-where dd.topic = ${str(d.topic)} and coalesce(dd.crop, '') = ${str(d.crop ?? '')}
-on conflict do nothing;`).join('\n')}`,
-  });
-}
+// disputes (+ links to the documents they refer to); never publishes (see scripts/disputes-publish.ts)
+if (disputes.length) stmts.push({ name: '05_disputes', sql: disputesSql(sourceId, disputes, { str, arr, json }) });
 
 // synonyms (shared vocabulary; upsert by (type, canonical, crop); removed groups need a migration)
 const synPath = join(prepared, 'synonyms.json');

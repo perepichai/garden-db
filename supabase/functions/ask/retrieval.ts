@@ -37,9 +37,12 @@ export interface Dispute {
   id: number;
   topic: string;
   crop: string | null;
-  status: string;
+  status: 'open' | 'resolved' | 'conditional';
   versions: unknown;
   document_ids: number[];
+  /** The line of a settled dispute and the visible records that carry it (they may not be among the found ones). */
+  resolution?: string | null;
+  resolution_documents?: Omit<ContextDoc, 'neighbor_of'>[];
 }
 
 /**

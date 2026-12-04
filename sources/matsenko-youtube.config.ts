@@ -24,6 +24,7 @@ export default {
     transcripts: 'transcripts.csv',
     videos: 'videos.csv',
     handbook: 'handbook.md',
+    disputeReview: 'dispute-review.json', // the owner's decisions on the contradictions (private, in data/)
   },
 
   defaults: { crop: 'sweet_cherry', language: 'ru', fts_config: 'russian' },

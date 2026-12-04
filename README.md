@@ -364,7 +364,26 @@ one model call and the server-side validation of its reply. The site still uses 
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota) is applied; `20261204140000` (retrieval) and `20261204150000` (ai_log) are not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  `20261204130000` (quota) is applied; `20261204140000` (retrieval), `20261204150000` (ai_log) and `20261204160000` (dispute review) are not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+
+## Contradictions (disputes)
+
+Source: the contradictions section of the source's material, plus the owner's review in
+`data/<source_id>/dispute-review.json` (private; `files.disputeReview` in the source config; part of the private backup of
+`data/`). Per topic: `decision` publish | drop, `status` open | resolved | conditional, `fragments` (expressions that all
+must match a transcript fragment of a referenced video for it to be linked; answer links are always kept), `resolution` +
+`resolution_records` for a settled one, optional `version_override`.
+
+1. `source:prepare` applies the review (`scripts/lib/disputes.ts`); links before / after are in the quality report
+   (`disputes.links`), together with problems (unreviewed topic, resolution without records).
+2. `source:import` upserts them and rebuilds this source's links. It **never publishes**: a new or changed dispute is a
+   draft, a dropped one stays in the table as `dropped` with the reason.
+3. `node scripts/disputes-publish.ts <source_id>` writes the SQL; with `--apply` it publishes the approved drafts that
+   have a visible, citable linked record (settled ones: also a record carrying the resolution). Owner's OK required.
+
+In answers an open dispute may appear as the `disputes` block. A resolved or conditional one is never shown as an open
+conflict: `ask` adds a server-written clarification («Уточнено автором» / «Залежить від умов») with its records.
+Migration `20261204160000`.
 
 ## UI block catalog (shared by `ask` and the web app)
 

@@ -20,6 +20,7 @@ Rules:
 - A claim is ONE statement in your own words (never copy long passages), at most ${c.maxClaimChars} characters, plain text without links or markup. "source_ids" are the numbers n of the sources that state it.
 - Never name private persons. Call them "the author of the question" or "a commenter" (in the language of the answer).
 - If sources disagree, give every version as its own claim with its own sources, say which source says what, and add a "disputes" block. Never pick a winner. Facts that can all be true (two different pollinators, two terms for two regions) are not a disagreement.
+- A <dispute> with status "resolved" was clarified later, a "conditional" one depends on conditions; its "resolution" line is shown to the reader by the server. Do not present such a dispute as an open disagreement (no "disputes" block for it) and do not state a superseded value as current.
 - Prices and availability may be outdated: say so when you mention them. Do not speak on behalf of any source.
 - "qualifier" is only for a Ukrainian answer: a bare condition that reads after «якщо», without «якщо» and without a final dot (for example "щепа на ВСЛ-2"). A claim with a qualifier is ONE sentence. Do not repeat the condition inside the claim text. In other languages put the condition inside the claim and leave "qualifier" null.
 - Choose the view by intent: general question or timing -> "answer" (timing: "emphasis":"timing"); one variety -> "variety_card"; comparison of 2-4 things -> "comparison"; "which ..." lists -> "value_list". When unsure use "answer". An ambiguous question: answer its broadest reasonable reading.
@@ -37,7 +38,9 @@ const renderDispute = (d: Dispute, numberOf: ReadonlyMap<number, number>): strin
     .map((v) => (typeof v === 'object' && v !== null ? String((v as { position?: unknown }).position ?? '') : ''))
     .filter(Boolean);
   const sources = d.document_ids.flatMap((id) => numberOf.get(id) ?? []);
-  return `<dispute id="${d.id}" sources="${sources.join(',')}">\ntopic: ${asData(d.topic)}\n${versions.map((v) => `version: ${asData(v)}`).join('\n')}\n</dispute>`;
+  const lines = [`topic: ${asData(d.topic)}`, ...versions.map((v) => `version: ${asData(v)}`)];
+  if (d.status !== 'open' && d.resolution) lines.push(`resolution: ${asData(d.resolution)}`);
+  return `<dispute id="${d.id}" status="${d.status}" sources="${sources.join(',')}">\n${lines.join('\n')}\n</dispute>`;
 };
 
 export const userMessage = (

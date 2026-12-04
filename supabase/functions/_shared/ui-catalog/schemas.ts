@@ -164,6 +164,7 @@ export const modelBlockSchema = z.discriminatedUnion('view', Object.values(model
 ]);
 
 export type Claim = z.infer<typeof claimSchema>;
+export type Clarification = z.infer<typeof clarificationSchema>;
 export type SourceRef = z.infer<typeof sourceRefSchema>;
 export type Quota = z.infer<typeof quotaSchema>;
 export type Block = z.infer<typeof blockSchema>;
@@ -208,12 +209,24 @@ export const modelOutputJsonSchema = (): Record<string, unknown> => z.toJSONSche
 // ---- the `ask` response (strict: what a valid response looks like after ./validate.ts) --------------------------------
 const AI_ANSWERED: readonly AskStatus[] = ['ok', 'not_found'];
 
+/**
+ * A SETTLED dispute touching the answer: the owner-reviewed line and the records carrying it. Written by the server
+ * from the database, never by the model; shown as «Уточнено автором» / «Залежить від умов», not as an open conflict.
+ */
+export const clarificationSchema = z.object({
+  dispute_id: z.number().int().positive(),
+  status: z.enum(['resolved', 'conditional']),
+  text: text(c.maxClaimChars),
+  source_ids: z.array(z.number().int().positive()).min(1).max(c.maxSourcesPerClaim),
+});
+
 export const askResponseSchema = z
   .object({
     status: z.enum(ASK_STATUSES),
     claims: z.array(claimSchema).max(c.maxClaimsPerAnswer),
     blocks: z.array(blockSchema).max(c.maxBlocks), // 1..maxBlocks for ok / not_found, empty for limits / unavailable
     sources: z.array(sourceRefSchema).max(c.maxSources),
+    clarifications: z.array(clarificationSchema).max(c.maxClarifications).optional(), // only with `ok`
     quota: quotaSchema,
   })
   .superRefine((r, ctx) => {
@@ -231,6 +244,8 @@ export const askResponseSchema = z
     const sourceIds = new Set(r.sources.map((s) => s.id));
     if (sourceIds.size !== r.sources.length) issue('duplicate source id');
     if (r.claims.some((x) => x.source_ids.some((id) => !sourceIds.has(id)))) issue('claim cites an unknown source');
+    if (r.status !== 'ok' && r.clarifications?.length) issue('clarifications only with an answer');
+    if (r.clarifications?.some((x) => x.source_ids.some((id) => !sourceIds.has(id)))) issue('clarification cites an unknown source');
     if (r.blocks.some((b) => blockClaimIds(b).some((id) => !claimIdsSeen.has(id)))) issue('block cites an unknown claim');
   });
 export type AskResponse = z.infer<typeof askResponseSchema>;

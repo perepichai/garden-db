@@ -7,6 +7,8 @@ import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schem
 import { finishAnswer, type Grounding } from './answer.ts';
 import { assemble, estimateTokens, excerpt, renderEntry } from './context.ts';
 import { findEntities } from './entities.ts';
+import { disputesSql, publishSql } from '../../../scripts/lib/disputes-sql.ts';
+import { reviewDisputes } from '../../../scripts/lib/disputes.ts';
 import { buildRequest, generate } from './generate.ts';
 import { SYSTEM_PROMPT, userMessage } from './prompt.ts';
 import { dropNulls, providerSchema } from './provider-schema.ts';
@@ -314,4 +316,55 @@ test('disputes: one claim cannot stand on both sides; a published id must concer
 test('a long passage copied from an uncited source drops the claim too', () => {
   const long = Array.from({ length: 25 }, (_, i) => `слово${i}`).join(' ');
   assert.equal(finish([claim('c1', [1], long)], [answerBlock('c1')], ground([doc(1), doc(2, { text_clean: long })])).answer.status, 'not_found');
+});
+
+test('settled disputes: not an open conflict; the server adds the resolution line with the records carrying it', () => {
+  const { neighbor_of: _, ...carrier } = doc(33);
+  const dispute = { id: 6, topic: 'Тема', crop: null, status: 'resolved' as const, versions: [], document_ids: [11, 33], resolution: 'Уточнена **лінія**.', resolution_documents: [carrier] };
+  const g = ground([doc(11), doc(12)], { disputes: [dispute] });
+  const claims = [claim('c1', [1]), claim('c2', [2])];
+  const block = { view: 'disputes', props: { topic: 'Тема', dispute_ids: [6], positions: [{ claim_ids: ['c1'] }, { claim_ids: ['c2'] }] } };
+  const out = finish(claims, [block, card('Summit', [attr('fruit', 'disputed', ['c1', 'c2'])])], g);
+  assert.deepEqual(out.answer.blocks.map((b) => b.view), ['answer', 'variety_card']);
+  const b = out.answer.blocks[1]!;
+  assert.ok(b.view === 'variety_card' && b.props.attributes.find((a) => a.key === 'fruit')!.status === 'confirmed');
+  assert.deepEqual(out.answer.clarifications, [{ dispute_id: 6, status: 'resolved', text: 'Уточнена лінія.', source_ids: [33] }]);
+  assert.ok(out.answer.sources.some((x) => x.id === 33));
+  // an answer that does not touch it gets no clarification
+  assert.equal(finish([claim('c2', [2])], [answerBlock('c2')], g).answer.clarifications, undefined);
+  // without the carrying records: the cited linked record
+  const bare = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, resolution_documents: [] }] });
+  assert.deepEqual(finish([claim('c1', [1])], [answerBlock('c1')], bare).answer.clarifications![0]!.source_ids, [11]);
+  const m = userMessage('q', '', [], [dispute], new Map([[11, 1]]));
+  assert.match(m, /<dispute id="6" status="resolved" sources="1">/);
+  assert.match(m, /resolution: Уточнена/);
+});
+
+// ---- the import side: the owner's review -----------------------------------------------------------------------------
+test('review: video references link only matching fragments; dropped kept with the reason; publishing is separate', () => {
+  const rec = (source_doc_id: string, text_clean: string, media_ref = 'v') => ({ source_doc_id, doc_type: 'transcript', media_ref, text_clean, key_facts: null, is_hidden: false });
+  const records = [rec('v@1', 'Сорт Альфа, S1 S2'), rec('v@2', 'Сорт Альфа росте'), rec('v@3', 'S1 S2 іншого сорту'), rec('w@1', 'Альфа S1 S2', 'w')];
+  const found = ['A', 'B', 'C'].map((topic) => ({ topic, crop: 'sweet_cherry', versions: [{ position: 'x' }], answer_nos: ['5'], video_nos: ['1'], video_ids: ['v'], section: '1' }));
+  const out = reviewDisputes(
+    found,
+    {
+      A: { decision: 'publish', status: 'resolved', fragments: ['альфа', 'S1\\s?S2'], resolution: 'Лінія', resolution_records: { answers: ['7'], fragments: ['w@1'] } },
+      B: { decision: 'drop', status: 'open', reason: 'не суперечність' },
+    },
+    records,
+  );
+  const [a, b, unreviewed] = out.disputes;
+  assert.deepEqual([a!.fragment_ids, a!.answer_nos, a!.approved, a!.publication], [['v@1', 'w@1'], ['5', '7'], true, 'draft']);
+  assert.deepEqual([b!.publication, b!.approved, b!.review_reason, b!.fragment_ids, b!.answer_nos], ['dropped', false, 'не суперечність', [], ['5']]);
+  assert.deepEqual([unreviewed!.approved, unreviewed!.publication, unreviewed!.fragment_ids], [false, 'draft', []]);
+  assert.deepEqual(out.links.map((l) => [l.fragmentsBefore, l.fragmentsAfter]), [[3, 2], [3, 0], [3, 0]]);
+  assert.deepEqual(out.problems, ['not reviewed: "C"']);
+
+  const q = { str: (v: unknown) => (v == null ? 'null' : `$q$${String(v)}$q$`), arr: (x: string[]) => `array[${x.join(',')}]`, json: (v: unknown) => `$q$${JSON.stringify(v)}$q$` };
+  const sql = disputesSql('s', out.disputes, q);
+  assert.ok(!/publication_status = 'published'\s*(,|where)/.test(sql));
+  assert.match(sql, /delete from public\.dispute_documents/);
+  const publish = publishSql([a!], q);
+  assert.match(publish, /set publication_status = 'published'/);
+  assert.match(publish, /not x\.is_hidden and not x\.low_info/);
 });
