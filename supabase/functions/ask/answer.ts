@@ -4,7 +4,8 @@
 import { cropAttributes } from '../_shared/crops.config.ts';
 import { catalogConfig as c } from '../_shared/ui-catalog/catalog.config.ts';
 import { blockClaimIds, type AskResponse, type Block, type Claim, type ModelBlock, type SourceRef } from '../_shared/ui-catalog/schemas.ts';
-import { normalizeModelOutput } from '../_shared/ui-catalog/validate.ts';
+import { normalizeModelOutput, normalizeResponse } from '../_shared/ui-catalog/validate.ts';
+import { excerpt } from './context.ts';
 import type { SynonymRow } from './entities.ts';
 import { dropNulls } from './provider-schema.ts';
 import type { ContextEntry, Dispute } from './retrieval.ts';
@@ -37,13 +38,43 @@ const clean = (v: unknown): unknown => {
 
 const bareCondition = (q: string): string => q.replace(/^(?:якщо|если)(?=[\s,:]|$)[\s,:]*/iu, '').replace(/[\s.,;:!?…]+$/u, '');
 
+const short = (v: unknown, max: number): unknown => (typeof v === 'string' && v.length > max ? excerpt(v, max - 1) : v);
+
+/**
+ * One over-long field must not cost the whole block: labels and the topic carry no facts and are shortened; a value or
+ * a context entry cannot be shortened without changing it, so only that entry goes. A list left empty keeps its claims
+ * as paragraphs.
+ */
+const fitBlocks = (blocks: unknown): unknown[] =>
+  list(blocks).map((b) => {
+    if (!isObj(b) || !isObj(b.props)) return b;
+    const p = b.props;
+    if (b.view === 'comparison') {
+      const rows = list(p.rows).slice(0, c.maxComparisonRows).map((r) => (isObj(r) && r.label !== undefined ? { ...r, label: short(r.label, c.maxLabelChars) } : r));
+      const context = Array.isArray(p.context) ? p.context.filter((x) => typeof x === 'string' && x && x.length <= c.maxLabelChars).slice(0, 4) : undefined;
+      return { ...b, props: { ...p, rows, context: context?.length ? context : undefined } };
+    }
+    if (b.view === 'value_list') {
+      const all = list(p.items);
+      const items = all.filter((i) => isObj(i) && typeof i.value === 'string' && i.value.length <= c.maxValueChars).slice(0, c.maxListItems);
+      if (items.length === 0) {
+        const claim_ids = [...new Set(all.flatMap((i) => (isObj(i) ? list(i.claim_ids) : [])))].slice(0, c.maxClaimsPerRef);
+        return { view: 'answer', props: { claim_ids } };
+      }
+      return { ...b, props: { ...p, label: short(p.label, c.maxLabelChars), items } };
+    }
+    if (b.view === 'disputes') return { ...b, props: { ...p, topic: short(p.topic, c.maxTopicChars) } };
+    return b;
+  });
+
 /** Source numbers -> database ids (all records of an identical text), copied passages and unusable claims removed. */
 const prepareClaims = (raw: unknown, entries: readonly ContextEntry[]): Obj[] =>
   list(raw).flatMap((item) => {
     if (!isObj(item) || typeof item.text !== 'string') return [];
     const cited = [...new Set(list(item.source_ids))].flatMap((n) => (typeof n === 'number' ? (entries[n - 1] ?? []) : []));
     if (cited.length === 0) return [];
-    if (copiesSource(item.text, cited.flatMap((e) => [e.doc.text_clean, e.doc.question ?? '']))) return [];
+    // against everything the model was given: a passage copied from an uncited source is a copy too
+    if (copiesSource(item.text, entries.flatMap((e) => [e.doc.text_clean, e.doc.question ?? '']))) return [];
     const source_ids = [...new Set(cited.flatMap((e) => e.source_ids))].slice(0, c.maxSourcesPerClaim);
     const qualifier = typeof item.qualifier === 'string' ? bareCondition(item.qualifier) : '';
     const { qualifier: _, ...rest } = item;
@@ -89,13 +120,13 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
     }
   }
 
-  const n = normalizeModelOutput({ claims: prepareClaims(reply.claims, g.entries), blocks: reply.blocks }, new Set(refs.keys()));
+  const n = normalizeModelOutput({ claims: prepareClaims(reply.claims, g.entries), blocks: fitBlocks(reply.blocks) }, new Set(refs.keys()));
   const claims = new Map(n.claims.map((x) => [x.id, x]));
   const names = nameResolver(g);
   const material = [g.question, ...textOf.values()];
   const cited = (ids: readonly string[]): number[] => ids.flatMap((id) => claims.get(id)?.source_ids ?? []);
   /** «disputed» needs two claims resting on two different texts (or a published dispute, below). */
-  const differ = (ids: readonly string[]): boolean => ids.length >= 2 && new Set(cited(ids).map((s) => hashOf.get(s))).size >= 2;
+  const differ = (ids: readonly string[]): boolean => new Set(ids).size >= 2 && new Set(cited(ids).map((s) => hashOf.get(s))).size >= 2;
   const published = new Set(g.disputes.map((d) => d.id));
   const underDispute = (ids: readonly string[]): boolean => {
     const sources = new Set(cited(ids));
@@ -167,10 +198,19 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
         return items.size ? { view: 'value_list', props: { label: b.props.label, items: [...items.values()] } } : asAnswer(b);
       }
       case 'disputes': {
-        const dispute_ids = b.props.dispute_ids?.filter((id) => published.has(id));
-        const all = b.props.positions.flatMap((p) => p.claim_ids);
-        if (!dispute_ids?.length && !differ(all)) return asAnswer(b);
-        return { view: 'disputes', props: { topic: b.props.topic, positions: b.props.positions, ...(dispute_ids?.length ? { dispute_ids } : {}) } };
+        // a claim stands on one side only
+        const taken = new Set<string>();
+        const positions = b.props.positions.flatMap((p) => {
+          const claim_ids = [...new Set(p.claim_ids)].filter((id) => !taken.has(id));
+          for (const id of claim_ids) taken.add(id);
+          return claim_ids.length ? [{ claim_ids }] : [];
+        });
+        const all = [...taken];
+        // a published dispute counts only when it is about the records these positions cite
+        const on = new Set(cited(all));
+        const dispute_ids = b.props.dispute_ids?.filter((id) => g.disputes.some((d) => d.id === id && published.has(id) && d.document_ids.some((x) => on.has(x))));
+        if (positions.length < c.disputePositions.min || (!dispute_ids?.length && !differ(all))) return asAnswer(b);
+        return { view: 'disputes', props: { topic: b.props.topic, positions, ...(dispute_ids?.length ? { dispute_ids } : {}) } };
       }
     }
   };
@@ -195,10 +235,11 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
     if (source_ids.length) kept.push({ ...claim, source_ids });
   }
   if (kept.length < used.size) {
-    // re-run the shared pruning on the shaped blocks, so nothing points at a dropped claim
-    const again = normalizeModelOutput({ claims: kept, blocks }, new Set(sources.keys()));
+    // re-run the shared pruning on the SHAPED blocks (with labels: the response rules), so nothing points at a dropped claim
+    const again = normalizeResponse({ claims: kept, blocks }, new Set(sources.keys()));
     if (again.status === 'not_found') return notFound('insufficient');
-    blocks = again.blocks as Block[];
+    blocks = again.blocks;
+    kept.splice(0, kept.length, ...again.claims);
   }
   if (blocks.length === 0 || kept.length === 0) return notFound('insufficient');
 

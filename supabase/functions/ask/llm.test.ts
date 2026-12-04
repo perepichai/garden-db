@@ -6,6 +6,7 @@ import { cropAttributes } from '../_shared/crops.config.ts';
 import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schemas.ts';
 import { finishAnswer, type Grounding } from './answer.ts';
 import { assemble, estimateTokens, excerpt, renderEntry } from './context.ts';
+import { findEntities } from './entities.ts';
 import { buildRequest, generate } from './generate.ts';
 import { SYSTEM_PROMPT, userMessage } from './prompt.ts';
 import { dropNulls, providerSchema } from './provider-schema.ts';
@@ -251,4 +252,66 @@ test('providers: Gemini first; 429, timeout, garbage -> Groq; nothing works -> n
   assert.deepEqual(none.out.attempts, ['gemini:http:500', 'groq:rate:413']);
   const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x');
   assert.equal(noKey.answer, null);
+});
+
+test('over the source cap with a variety card: the second pruning keeps the labels and the response stays valid', () => {
+  const docs = Array.from({ length: 20 }, (_, i) => doc(i + 1));
+  const claims = [claim('c1', [1, 2, 3, 4, 5, 6]), claim('c2', [7, 8, 9, 10, 11, 12]), claim('c3', [13, 14, 15]), claim('c4', [16])];
+  const keys = ['fruit', 'ripening', 'yield', 'cracking'];
+  const out = finish(claims, [card('Summit', claims.map((c, i) => attr(keys[i]!, 'confirmed', [c.id])))], ground(docs));
+  assert.equal(out.answer.status, 'ok');
+  assert.deepEqual(out.answer.claims.map((c) => c.id), ['c1', 'c2', 'c3']);
+  const b = out.answer.blocks[0]!;
+  assert.ok(b.view === 'variety_card' && b.props.attributes.every((a) => a.label));
+});
+
+test('phones in any usual grouping are removed from the log and flagged; dates and doses are not', () => {
+  for (const p of ['+380 67 123 45 67', '+380 (67) 123-45-67', '067 12 34 567', '380671234567', '(067) 123-45-67', '067.123.45.67', '+38(067)1234567', '8 916 123 45 67', '+7 916 123-45-67', '+49 30 1234 5678']) {
+    assert.ok(!/\d{2}/.test(scrubForLog(`дзвоніть ${p} увечері`)), p);
+    assert.ok(nameFlag([p]), p);
+  }
+  for (const clean of ['дозрівання 03.06–08.06.2024', 'сезони 2019-2024, 2025', '35 мл на 100 л, 200 г/га', 'схема 4×1,5 м, 1600 дерев на 1 га', 'S3S5 і S4 S9, 0,05 %']) {
+    assert.equal(scrubForLog(clean), clean);
+    assert.ok(!nameFlag([clean]), clean);
+  }
+});
+
+test('ВСЛ-2 is not ВСЛ-2.2, in values and in hints', () => {
+  const rows = [...synonyms, { entity_type: 'rootstock', canonical: 'ВСЛ-2.2', variants: ['ВСЛ 2.2'] }];
+  const g = ground([doc(1, { text_clean: 'Підщепа ВСЛ-2.2 росте.', key_facts: 'ВСЛ-2.2' })], { synonyms: rows });
+  const list = (value: string) => ({ view: 'value_list', props: { label: 'Підщепи', items: [{ value, claim_ids: ['c1'] }] } });
+  assert.equal(finish([claim('c1', [1])], [list('ВСЛ-2')], g).answer.blocks[0]!.view, 'answer');
+  assert.equal(finish([claim('c1', [1])], [list('ВСЛ 2,2')], g).answer.blocks[0]!.view, 'value_list');
+  const names = (q: string) => findEntities(q, rows, 10).map((e) => e.name);
+  assert.deepEqual(names('саджанці на ВСЛ-2, 2 роки'), ['ВСЛ-2']);
+  assert.deepEqual(names('саджанці на ВСЛ-2.2.'), ['ВСЛ-2.2']);
+});
+
+test('over-long fields cost that field, not the answer; the prompt names the limits', () => {
+  const g = ground([doc(11, { text_clean: 'Саммит і Лапинс' }), doc(12)]);
+  const claims = [claim('c1', [1]), claim('c2', [2])];
+  const cell = { subject: 'Саммит', status: 'confirmed', claim_ids: ['c1'] };
+  const compare = { view: 'comparison', props: { crop: 'sweet_cherry', subjects: ['Саммит', 'Лапинс'], context: ['х'.repeat(41)], rows: [{ label: 'довгий підпис '.repeat(5), cells: [cell] }] } };
+  const b = finish(claims, [compare], g).answer.blocks[0]!;
+  assert.ok(b.view === 'comparison' && b.props.rows[0]!.label.length <= 40 && b.props.context === undefined);
+  const values = (items: string[]) => ({ view: 'value_list', props: { label: 'Список', items: items.map((value) => ({ value, claim_ids: ['c1'] })) } });
+  const kept = finish(claims, [values(['Саммит', 'х'.repeat(81)])], g).answer.blocks[0]!;
+  assert.ok(kept.view === 'value_list' && kept.props.items.length === 1);
+  assert.equal(finish(claims, [values(['х'.repeat(81)])], g).answer.blocks[0]!.view, 'answer');
+  for (const n of ['qualifier 80', 'list value 80', 'label 40', 'topic 120']) assert.ok(SYSTEM_PROMPT.includes(n), n);
+});
+
+test('disputes: one claim cannot stand on both sides; a published id must concern the cited records', () => {
+  const block = (positions: string[][], dispute_ids: number[] | null = null) => ({ view: 'disputes', props: { topic: 'Тема', dispute_ids, positions: positions.map((claim_ids) => ({ claim_ids })) } });
+  const one = [claim('c1', [1, 2])];
+  assert.equal(finish(one, [block([['c1'], ['c1']])]).answer.blocks[0]!.view, 'answer');
+  const dispute = (document_ids: number[]) => ground([doc(11)], { disputes: [{ id: 5, topic: 't', crop: null, status: 'open', versions: [], document_ids }] });
+  const two = [claim('c1', [1]), claim('c2', [1])];
+  assert.equal(finish(two, [block([['c1'], ['c2']], [5])], dispute([999])).answer.blocks[0]!.view, 'answer');
+  assert.equal(finish(two, [block([['c1'], ['c2']], [5])], dispute([11])).answer.blocks[0]!.view, 'disputes');
+});
+
+test('a long passage copied from an uncited source drops the claim too', () => {
+  const long = Array.from({ length: 25 }, (_, i) => `слово${i}`).join(' ');
+  assert.equal(finish([claim('c1', [1], long)], [answerBlock('c1')], ground([doc(1), doc(2, { text_clean: long })])).answer.status, 'not_found');
 });

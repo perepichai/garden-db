@@ -1,5 +1,6 @@
 // Known entities (varieties, rootstocks, products, terms) named in a question, found through the `synonyms` table. Pure.
-// They are hints for the model (PR 11), never facts.
+// They are hints for the model, never facts.
+import { words } from './text.ts';
 
 export interface SynonymRow {
   entity_type: string;
@@ -11,9 +12,6 @@ export interface EntityHint {
   type: string;
   name: string;
 }
-
-/** Lower case, everything that is not a letter or digit separates words (like the search SQL). */
-const words = (s: string): string[] => s.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /**
  * Whole-word phrase matches, longest first at each position, without overlaps: «ВСЛ-2.2» is the rootstock ВСЛ-2.2 and

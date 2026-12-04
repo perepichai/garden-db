@@ -64,6 +64,8 @@ export const createHandler = (deps: AskDeps) => {
         await remember(question, 'none', 'ai_unavailable', [], false);
         return { ...noAnswer('ai_unavailable'), counts: { ...counts, attempts: out.attempts } };
       }
+      // checked BEFORE it is logged as answered: an answer that breaks the contract becomes `ai_unavailable`
+      askResponseSchema.parse({ ...out.answer, quota: reservation.quota });
       await remember(question, out.provider, out.answer.status, out.answer.sources.map((x) => x.id), out.nameFlag);
       return {
         answer: out.answer,

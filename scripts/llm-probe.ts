@@ -25,7 +25,7 @@ const docs = [
   doc(3, 'Для сорту Альфа запилювачем називають сорт Гамма.'),
 ];
 const synonyms = ['Альфа', 'Бета', 'Гамма'].map((v) => ({ entity_type: 'variety', canonical: v, variants: [] }));
-const retrieval: Retrieval = { context: buildContext([1, 2, 3], docs), disputes: [], synonyms, hints: [{ type: 'variety', name: 'Альфа' }], vectors: 'off' };
+const retrieval: Retrieval = { context: buildContext([1, 2, 3], docs), disputes: [], synonyms, hints: [{ type: 'variety', name: 'Альфа' }], vectors: 'none' };
 const question = 'Розкажи про сорт Альфа: коли достигає і які запилювачі?';
 
 const built = buildRequest(retrieval, question, provider);
