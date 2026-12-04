@@ -17,10 +17,8 @@ import { ClaimGroup } from './claim-group';
     [attr.data-crop]="props().crop"
   >
     <h2 class="mt-0 mb-1 text-lg">{{ title() }}</h2>
-    @if (props().context?.length) {
-      <p class="mt-0 mb-2 text-sm text-muted" data-testid="context">
-        Умови: {{ props().context!.join(', ') }}
-      </p>
+    @if (conditions(); as conditions) {
+      <p class="mt-0 mb-2 text-sm text-muted" data-testid="context">Умови: {{ conditions }}</p>
     }
     <div class="overflow-x-auto" role="region" tabindex="0" [attr.aria-label]="title()">
       <table class="w-full border-collapse text-left align-top">
@@ -43,7 +41,7 @@ import { ClaimGroup } from './claim-group';
               </th>
               @for (cell of r.cells; track $index) {
                 <td class="border-b border-line p-2 align-top" data-testid="cell">
-                  @if (cell && cell.status !== 'not_found' && cell.claim_ids.length > 0) {
+                  @if (cell) {
                     <gdb-claim-group [ids]="cell.claim_ids" [status]="cell.status" />
                   } @else {
                     <span class="text-muted" aria-hidden="true">—</span>
@@ -62,13 +60,18 @@ export class ComparisonBlock {
   readonly props = input.required<BlockProps<'comparison'>>();
 
   protected readonly title = computed(() => this.props().subjects.join(' / '));
-  /** Cells in the column order of `subjects`; a subject the row does not mention is null. */
+  /** The shared conditions as one string, or null when there are none. */
+  protected readonly conditions = computed(() => this.props().context?.join(', ') || null);
+  /** Cells in the column order of `subjects`; null for a subject the row does not mention or has no data for. */
   protected readonly rows = computed(() => {
     const { subjects, rows } = this.props();
     return rows.map((r) => ({
       key: r.key,
       label: r.label,
-      cells: subjects.map((s) => r.cells.find((c) => c.subject === s) ?? null),
+      cells: subjects.map((s) => {
+        const cell = r.cells.find((c) => c.subject === s);
+        return cell && cell.status !== 'not_found' && cell.claim_ids.length > 0 ? cell : null;
+      }),
     }));
   });
 }

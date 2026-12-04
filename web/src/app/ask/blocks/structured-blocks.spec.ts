@@ -133,13 +133,18 @@ describe('structured blocks', () => {
       );
     });
 
-    it('says «усі» with more than two positions', async () => {
-      const r = clone(fixtures.disputes);
-      (r.blocks[1].props as BlockProps<'disputes'>).positions.push({ claim_ids: ['c1'] });
-      const el = await render(r);
-      expect(el.querySelector('[data-testid="advice"]')?.textContent).toBe(
-        'Відкрийте усі джерела й вирішіть самі.',
-      );
+    it('counts different sources, not positions', async () => {
+      const advice = async (sourceIds: number[][]) => {
+        TestBed.resetTestingModule();
+        const r = clone(fixtures.disputes);
+        r.claims[1].source_ids = sourceIds[0];
+        r.claims[2].source_ids = sourceIds[1];
+        const el = await render(r);
+        return el.querySelector('[data-testid="advice"]')?.textContent;
+      };
+      expect(await advice([[101], [101]])).toBe('Відкрийте джерело й вирішіть самі.');
+      expect(await advice([[101, 102], [102]])).toBe('Відкрийте обидва джерела й вирішіть самі.');
+      expect(await advice([[101, 102], [103]])).toBe('Відкрийте усі джерела й вирішіть самі.');
     });
   });
 

@@ -28,8 +28,8 @@ import { ClaimGroup } from './claim-group';
         }
       </dl>
     }
-    @if (missing().length > 0) {
-      <p class="mt-3 mb-0 text-sm text-muted" data-testid="missing">{{ missingLine(missing()) }}</p>
+    @if (missing(); as missing) {
+      <p class="mt-3 mb-0 text-sm text-muted" data-testid="missing">{{ missing }}</p>
     }
   </article>`,
 })
@@ -41,10 +41,11 @@ export class VarietyCardBlock {
   protected readonly known = computed(() =>
     this.props().attributes.filter((a) => !this.isMissing(a)),
   );
-  protected readonly missing = computed(() =>
-    this.props()
+  /** «Немає даних про: …» for the attributes without data, or null when every one is known. */
+  protected readonly missing = computed(() => {
+    const labels = this.props()
       .attributes.filter(this.isMissing)
-      .map((a) => a.label),
-  );
-  protected readonly missingLine = missingLine;
+      .map((a) => a.label);
+    return labels.length > 0 ? missingLine(labels) : null;
+  });
 }

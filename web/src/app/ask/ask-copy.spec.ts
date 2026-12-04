@@ -68,6 +68,21 @@ describe('structured block copy', () => {
     expect(conditionalText('Чи дозріває?', 'на ВСЛ-2')).toBe('Чи дозріває, якщо на ВСЛ-2?');
   });
 
+  it('does not repeat «якщо» and drops the final punctuation of the condition', () => {
+    expect(conditionalText('Дозріває рано.', 'якщо тепло.')).toBe('Дозріває рано, якщо тепло.');
+    expect(conditionalText('Созревает рано.', 'Если тепло!')).toBe('Созревает рано, якщо тепло.');
+    expect(conditionalText('Дозріває рано.', 'Якщо, тепло…')).toBe('Дозріває рано, якщо тепло.');
+    expect(conditionalText('Дозріває рано.', ' якщо ')).toBe('Дозріває рано.');
+    expect(conditionalText('Дозріває рано.', 'якщось')).toBe('Дозріває рано, якщо якщось.');
+  });
+
+  it('moves an ellipsis or repeated punctuation of the claim after the condition', () => {
+    expect(conditionalText('Дозріває рано...', 'тепло')).toBe('Дозріває рано, якщо тепло...');
+    expect(conditionalText('Дозріває рано…', 'тепло')).toBe('Дозріває рано, якщо тепло…');
+    expect(conditionalText('Дозріває рано?!', 'тепло')).toBe('Дозріває рано, якщо тепло?!');
+    expect(conditionalText('Дозріває рано,', 'тепло')).toBe('Дозріває рано, якщо тепло.');
+  });
+
   it('lowercases a label for a running list, but not an abbreviation', () => {
     expect(['Плід', 'S-алелі', 'Урожайність', 'ВСЛ', 'K2O'].map(lowerFirst)).toEqual([
       'плід',
@@ -81,7 +96,8 @@ describe('structured block copy', () => {
     );
   });
 
-  it('advises to open both sources, or all of them', () => {
+  it('words the advice by the number of sources', () => {
+    expect(disputesAdvice(1)).toBe('Відкрийте джерело й вирішіть самі.');
     expect(disputesAdvice(2)).toBe('Відкрийте обидва джерела й вирішіть самі.');
     expect(disputesAdvice(3)).toBe('Відкрийте усі джерела й вирішіть самі.');
   });

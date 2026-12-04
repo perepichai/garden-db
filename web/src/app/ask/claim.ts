@@ -13,8 +13,8 @@ import { SourceChip } from './source-chip';
   selector: 'gdb-claim',
   imports: [SourceChip],
   template: `@if (claim(); as c) {
-    @if (conditional() && c.qualifier) {
-      {{ conditionalText(c.text, c.qualifier) }}
+    @if (sentence(); as sentence) {
+      {{ sentence }}
     } @else {
       {{ c.text }}
       @if (c.qualifier) {
@@ -31,8 +31,12 @@ export class ClaimView {
   readonly conditional = input(false);
 
   protected readonly ctx = inject(AnswerContext);
-  protected readonly conditionalText = conditionalText;
   protected readonly claim = computed(() => this.ctx.claim(this.id()));
+  /** «…, якщо [умова]» for a conditional value with a qualifier, else null. */
+  protected readonly sentence = computed(() => {
+    const c = this.claim();
+    return this.conditional() && c?.qualifier ? conditionalText(c.text, c.qualifier) : null;
+  });
   protected readonly count = computed(() => {
     const c = this.claim();
     return c ? this.ctx.sourcesOf(c).length : 0;

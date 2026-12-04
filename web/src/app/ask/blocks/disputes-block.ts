@@ -1,5 +1,6 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, inject, input } from '@angular/core';
 import type { BlockProps } from '@ui-catalog/schemas';
+import { AnswerContext } from '../answer-context';
 import { DISPUTED, disputesAdvice } from '../ask-copy';
 import { ClaimView } from '../claim';
 
@@ -30,6 +31,17 @@ import { ClaimView } from '../claim';
 export class DisputesBlock {
   readonly props = input.required<BlockProps<'disputes'>>();
 
+  private readonly ctx = inject(AnswerContext);
+
   protected readonly disputed = DISPUTED;
-  protected readonly advice = computed(() => disputesAdvice(this.props().positions.length));
+  /** Worded by the number of different sources behind all positions. */
+  protected readonly advice = computed(() => {
+    const ids = this.props()
+      .positions.flatMap((p) => p.claim_ids)
+      .flatMap((id) => {
+        const claim = this.ctx.claim(id);
+        return claim ? this.ctx.sourcesOf(claim).map((s) => s.id) : [];
+      });
+    return disputesAdvice(new Set(ids).size);
+  });
 }
