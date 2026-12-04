@@ -47,5 +47,5 @@
 
 <!-- Outside the live region above: the results list announces itself (its own aria-live). -->
 @if (fallback()) {
-  <gdb-fallback-search class="mt-4" [question]="store.question()" />
+  <gdb-fallback-search class="mt-4" [question]="store.question()" [attempt]="store.attempt()" />
 }

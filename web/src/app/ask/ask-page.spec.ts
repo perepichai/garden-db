@@ -192,6 +192,7 @@ describe('AskPage', () => {
     expect(degraded.el.querySelector('[data-testid="degraded-note"]')).not.toBeNull();
 
     TestBed.resetTestingModule();
+    sessionStorage.clear();
     const limited = await open(down, () => throwError(() => new RateLimitedError()));
     await limited.askQuestion('x');
     expect(limited.el.querySelector('[data-testid="rate-limited"]')?.textContent).toContain(
@@ -199,6 +200,7 @@ describe('AskPage', () => {
     );
 
     TestBed.resetTestingModule();
+    sessionStorage.clear();
     const broken = await open(down, () => throwError(() => new DbUnavailableError()));
     await broken.askQuestion('x');
     expect(broken.el.querySelector('[data-testid="unavailable"]')?.textContent).toContain(
@@ -224,6 +226,40 @@ describe('AskPage', () => {
     await askQuestion('друге');
     expect(api.search).toHaveBeenLastCalledWith({ q: 'друге', filters: {} }, appConfig.pageSize);
     expect(api.search).toHaveBeenCalledTimes(3);
+  });
+
+  it('searches again when the same question is sent again to a synchronous transport', async () => {
+    let calls = 0;
+    const { el, api, askQuestion } = await open(
+      () => of<AnswerEvent>({ type: 'error' }),
+      () => (++calls === 1 ? throwError(() => new DbUnavailableError()) : of(found())),
+    );
+    await askQuestion('калій');
+    await askQuestion('калій');
+    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(el.querySelectorAll('[data-testid="card"]')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a limit answer', { question: 'калій', response: fixtures.user_limit_reached }, 'limited'],
+    ['a transport failure', { question: 'калій', response: null }, 'ai-unavailable'],
+  ])('restores %s after a reload: one search, no AI request', async (_, saved, notice) => {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    const { el, source, api } = await open(() => of());
+    expect(source.ask).not.toHaveBeenCalled();
+    expect(el.querySelector<HTMLInputElement>('#question')?.value).toBe('калій');
+    expect(el.querySelector(`[data-testid="${notice}"]`)).not.toBeNull();
+    expect(api.search).toHaveBeenCalledTimes(1);
+    expect(api.search).toHaveBeenCalledWith({ q: 'калій', filters: {} }, appConfig.pageSize);
+  });
+
+  it('keeps the question of a transport failure for a reload', async () => {
+    const { askQuestion } = await open(() => of<AnswerEvent>({ type: 'error' }));
+    await askQuestion('калій');
+    expect(JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual({
+      question: 'калій',
+      response: null,
+    });
   });
 
   it('removes the fallback while the next question is loading', async () => {

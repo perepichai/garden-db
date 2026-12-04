@@ -1,7 +1,8 @@
-import { Component, inject, input, linkedSignal } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { Api } from '../core/api';
 import { appConfig } from '../core/config';
+import { SearchResponse } from '../core/search.model';
 import { SearchResults } from '../ui/search-results';
 
 /**
@@ -14,7 +15,7 @@ import { SearchResults } from '../ui/search-results';
   imports: [SearchResults],
   host: { class: 'block' },
   template: `<gdb-search-results
-    [response]="results.hasValue() ? results.value() : undefined"
+    [response]="response()"
     [loading]="results.isLoading()"
     [error]="results.error()"
     [limit]="limit()"
@@ -27,16 +28,25 @@ export class FallbackSearch {
 
   readonly question = input.required<string>();
 
-  /** Back to the first page for every new question. */
-  protected readonly limit = linkedSignal<string, number>({
-    source: this.question,
+  /** Which request this is: a new number searches again even when the question text is the same. */
+  readonly attempt = input.required<number>();
+
+  private readonly request = computed(() => ({ q: this.question(), attempt: this.attempt() }));
+
+  /** Back to the first page for every new request. */
+  protected readonly limit = linkedSignal<{ q: string }, number>({
+    source: this.request,
     computation: () => appConfig.pageSize,
   });
 
   protected readonly results = rxResource({
-    params: () => ({ q: this.question(), limit: this.limit() }),
+    params: () => ({ ...this.request(), limit: this.limit() }),
     stream: ({ params }) => this.api.search({ q: params.q, filters: {} }, params.limit),
   });
+
+  protected readonly response = computed<SearchResponse | undefined>(() =>
+    this.results.hasValue() ? this.results.value() : undefined,
+  );
 
   protected moreResults(): void {
     this.limit.set(appConfig.maxPageSize);
