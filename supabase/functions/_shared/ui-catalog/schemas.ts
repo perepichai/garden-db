@@ -56,10 +56,12 @@ export const sourceRefSchema = z.object({
     .string()
     .regex(/^(?:(?:[01]?\d|2[0-3]):)?[0-5]?\d:[0-5]\d$/)
     .nullable(),
-  // key_facts prefix (snippet_kind = summary), original language. Never empty.
-  // TODO(PR 10/11): the server cuts summaries with truncateSummary() (validate.ts) BEFORE sending, so an over-long
-  // summary is shortened on the server and never makes the client drop the source (and with it the claims citing it).
-  summary: z.string().trim().min(1).max(c.maxSummaryChars),
+  // key_facts prefix (snippet_kind = summary), original language. null or '' = no summary: a VALID state (an empty
+  // key_facts; the search SQL returns ''), never a reason to drop the source. The UI then shows only the source line
+  // and the «Дивитися з…» link, without «Коротко:».
+  // TODO(PR 10/11): the server builds it with truncateSummary() (validate.ts), the same cut as the search snippet, so
+  // an over-long summary is shortened on the server and never makes the client drop the source.
+  summary: z.string().max(c.maxSummaryChars).nullable(),
 });
 
 export const quotaSchema = z

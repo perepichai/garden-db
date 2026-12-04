@@ -188,18 +188,27 @@ export const normalizeResponse = (
   normalize(raw, allowedSourceIds, 'response', revalidateWith(blockSchema), (reason) => ({ view: 'not_found', props: { reason } }));
 
 /**
- * Server: shortens a summary (key_facts) to catalogConfig.maxSummaryChars at a word boundary, with «…». Used when
- * building SourceRef, so the client never drops a source for an over-long summary.
+ * Server: the summary shown in «Звідки це», cut EXACTLY like the SQL `kf_prefix` of search_documents, so «коротко» is
+ * identical in search results and in AI answers:
+ *   case when length(kf) > snip then regexp_replace(left(kf, snip), '\s\S*$', '') || '…' else kf end
+ * `n` counts code points (like SQL left()). Extra guard the SQL does not need: if the result would exceed the client's
+ * UTF-16 cap (only text full of astral characters such as emoji), `n` is lowered to fit. null / '' pass through.
  */
-export const truncateSummary = (s: string): string => {
-  const t = s.trim().replace(/\s+/g, ' ');
-  if (t.length <= c.maxSummaryChars) return t;
-  const chars = Array.from(t); // code points: never split a surrogate pair
-  while (chars.join('').length > c.maxSummaryChars - 1) chars.pop();
-  const cut = chars.join('');
-  const atWord = cut.replace(/\s+\S*$/, '');
-  return `${(atWord.length > 0 ? atWord : cut).trimEnd()}…`;
+export const truncateSummary = (s: string | null, n: number = c.summaryChars): string | null => {
+  if (s === null) return null;
+  const cps = Array.from(s); // code points: never split a surrogate pair
+  if (cps.length <= n && s.length <= c.maxSummaryChars) return s;
+  let k = Math.min(n, cps.length);
+  let units = 0;
+  for (let i = 0; i < k; i++) {
+    units += cps[i]!.length;
+    if (units > c.maxSummaryChars - 1) k = i; // leave room for «…»; ends the loop
+  }
+  return `${cps.slice(0, k).join('').replace(/\s\S*$/, '')}…`;
 };
+
+/** UI helper: the summary to show after «Коротко:», or null when there is none (then the label is not shown). */
+export const summaryText = (s: SourceRef): string | null => (s.summary !== null && s.summary.trim() !== '' ? s.summary : null);
 
 const envelopeSchema = z.object({
   status: z.string(),

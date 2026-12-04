@@ -202,6 +202,7 @@ UI wording (plain language for non-technical users):
 ### Sources in the UI
 - Every claim ends with a small violet **source chip** (document icon + «джерело» / «2 джерела» / «5 джерел», Ukrainian plurals via `Intl.PluralRules('uk')`). No bare numbers.
 - Tap → one page-level sheet «Звідки це» (bottom sheet on mobile, popover ≥ md) listing the claim's sources: media title, source name, date (≈), «Коротко:» + summary (original language), button «Дивитися з 12:34» / «Відкрити на YouTube».
+- An empty summary (`null` or `''`, i.e. an empty key_facts — the search SQL already returns `''`) is a VALID state: the source and the claims citing it are never dropped for it; the sheet then shows only the source line and the «Дивитися з…» link, without the «Коротко:» label. The summary text is the same cut as the search snippet (`truncateSummary()` mirrors the SQL `kf_prefix`; `catalogConfig.summaryChars` = `settings.search.snippet_chars`).
 - No per-card «Повідомити про проблему / прибрати» link (owner decision 2026-12-04). The takedown/correction contact lives on «Про проєкт» only (private channel, never public GitHub issues).
 
 ### Angular architecture (web/)
@@ -337,7 +338,7 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
   - `subjects`, `context`, `topic`, `qualifier`: strip URLs/HTML, cap the length, run the name_flag check;
   - `dispute_ids`: keep only PUBLISHED disputes visible to anon;
   - nothing in these fields may carry an agronomic fact that is not backed by a claim with `source_ids`.
-- **PR 10/11:** the server builds `SourceRef.summary` with `truncateSummary()` (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it).
+- **PR 10/11:** the server builds `SourceRef.summary` with `truncateSummary()` — the same cut as the SQL `kf_prefix`, so «коротко» matches the search results (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it). An empty summary is sent as `null` or `''` and is valid. If `settings.search.snippet_chars` changes, change `catalogConfig.summaryChars` too.
 
 ### Takedown and hiding
 - Takedown requests do NOT go through public GitHub issues (a public issue would republish the material). Use a private contact channel stated on «Про проєкт».

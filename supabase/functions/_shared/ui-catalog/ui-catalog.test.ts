@@ -1,11 +1,12 @@
 // Unit tests for the UI block catalog (run with: npm run test:functions). Pure: no network, no Deno.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { catalogConfig } from './catalog.config.ts';
 import { fixtures } from './fixtures.ts';
 import { type AskResponse, VIEWS, askResponseSchema, modelOutputJsonSchema, modelOutputSchema, quotaSchema, sourceRefSchema } from './schemas.ts';
-import { normalizeModelOutput, normalizeResponse, parseAskResponse, truncateSummary } from './validate.ts';
+import { normalizeModelOutput, normalizeResponse, parseAskResponse, summaryText, truncateSummary } from './validate.ts';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const claim = (id: string, source_ids: number[], qualifier?: string) => ({
@@ -264,23 +265,82 @@ test('parseAskResponse recomputes the status: ok with nothing valid left -> not_
   });
 });
 
-test('summary: required; an over-long one is truncated on the server, so the client keeps the source', () => {
+test('summary: null or empty is a valid state; the source and the claims citing it are kept', () => {
+  for (const summary of [null, '']) {
+    const f = clone(fixtures.answer);
+    f.sources[0] = { ...f.sources[0]!, summary };
+    const p = parseAskResponse(f);
+    assert.equal(p?.status, 'ok', String(summary));
+    assert.deepEqual(p?.sources.map((s) => s.id), [101, 102]);
+    assert.deepEqual(p?.claims.map((x) => [x.id, x.source_ids]), [['c1', [101]], ['c2', [101, 102]]]);
+    assert.deepEqual(p?.blocks, fixtures.answer.blocks);
+    assert.equal(summaryText(p!.sources[0]!), null); // the UI shows no «Коротко:» label
+  }
+  assert.equal(summaryText({ ...fixtures.answer.sources[0]!, summary: '   ' }), null);
+  assert.equal(summaryText(fixtures.answer.sources[0]!), fixtures.answer.sources[0]!.summary);
+});
+
+test('summary: an over-long one is cut on the server, so the client keeps the source', () => {
   const f = clone(fixtures.answer);
   const long = 'слово '.repeat(200);
   f.sources[0] = { ...f.sources[0]!, summary: long };
-  const dropped = parseAskResponse(f); // what would happen WITHOUT server truncation: source 101 and claim c1 are lost
+  const dropped = parseAskResponse(f); // WITHOUT the server cut: source 101 and claim c1 are lost
   assert.deepEqual(dropped?.claims.map((x) => x.id), ['c2']);
 
   f.sources[0] = { ...f.sources[0]!, summary: truncateSummary(long) };
   const kept = parseAskResponse(f);
   assert.deepEqual(kept?.sources.map((s) => s.id), [101, 102]);
-  assert.ok(kept?.sources[0]?.summary.endsWith('…'));
-  assert.ok((kept?.sources[0]?.summary.length ?? 0) <= catalogConfig.maxSummaryChars);
+  assert.ok(kept?.sources[0]?.summary?.endsWith('…'));
+});
 
-  assert.equal(truncateSummary('  коротко  '), 'коротко');
-  assert.equal(Array.from(truncateSummary('😀'.repeat(400))).at(-2), '😀'); // no broken surrogate pair
-  assert.ok(!sourceRefSchema.safeParse({ ...fixtures.answer.sources[0], summary: '' }).success);
-  assert.ok(!sourceRefSchema.safeParse({ ...fixtures.answer.sources[0], summary: '   ' }).success);
+// Expected values were produced by the SQL kf_prefix expression itself, on the live database (snippet_chars = 260):
+//   case when length(kf) > 260 then regexp_replace(left(kf, 260), '\s\S*$', '') || '…' else kf end
+test('truncateSummary is identical to the SQL kf_prefix (search results and «Звідки це» show the same «коротко»)', () => {
+  assert.equal(catalogConfig.summaryChars, 260);
+  const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('hex');
+  const cases: [string, string, number][] = [
+    ['слово '.repeat(60), 'ed7855f65516296ed84baf4d75b024c3', 258],
+    ['a'.repeat(260) + ' хвіст', '690c8cae21d74baf34a3a4dc0a7f3df8', 261], // a word ends exactly at the cut
+    ['a'.repeat(259) + ' ' + 'b'.repeat(10), 'b498b900279f031f528d41ea980ed0b8', 260], // the cut lands right after a space
+    ['я'.repeat(300), '412ad105b487a3cd880352463f561711', 261], // no whitespace: nothing stripped
+    ['😀 '.repeat(150), 'e5c306b24eb0fed39c6c80592327a9d0', 260], // astral characters: counted as code points
+    ['x'.repeat(260), 'a9c279980354afb717ecb974915f5735', 260], // exactly the limit: unchanged
+    ['дуже коротко', '7fcaf4184031386713cda9bb4c67dff2', 12],
+    ['одне два'.repeat(40) + '\tтри', '52c104292c32399dc5db443b019e3a80', 253], // a tab is whitespace too
+  ];
+  for (const [input, hash, len] of cases) {
+    const out = truncateSummary(input)!;
+    assert.equal(Array.from(out).length, len, input.slice(0, 12));
+    assert.equal(md5(out), hash, input.slice(0, 12));
+  }
+  assert.equal(truncateSummary(null), null);
+  assert.equal(truncateSummary(''), '');
+});
+
+test('truncateSummary: the UTF-16 cap of the client schema is respected for astral-only text', () => {
+  const out = truncateSummary('😀'.repeat(300))!; // 260 code points would be 520 UTF-16 units
+  assert.ok(out.length <= catalogConfig.maxSummaryChars, String(out.length));
+  assert.ok(sourceRefSchema.safeParse({ ...fixtures.answer.sources[0], summary: out }).success);
+  assert.equal(Array.from(out).at(-2), '😀'); // no broken surrogate pair
+  assert.equal(truncateSummary('один два три', 5), 'один…');
+});
+
+test('maxClaimsPerAnswer: the second pass after the cut removes a whole block', () => {
+  const max = catalogConfig.maxClaimsPerAnswer;
+  const ids = Array.from({ length: max + 2 }, (_, i) => `k${i}`);
+  const card = {
+    view: 'variety_card',
+    props: {
+      crop: 'sweet_cherry',
+      variety: 'V',
+      attributes: Array.from({ length: max / 2 }, (_, i) => ({ key: `a${i}`, status: 'confirmed', claim_ids: ids.slice(i * 2, i * 2 + 2) })),
+    },
+  };
+  // the card uses the first `max` claims; the answer block only the 2 claims past the cut
+  const n = normalizeModelOutput({ claims: ids.map((id) => claim(id, [1])), blocks: [card, answer(...ids.slice(max))] }, allowed);
+  assert.equal(n.status, 'ok');
+  assert.deepEqual(n.blocks.map((b) => b.view), ['variety_card']);
+  assert.deepEqual(n.claims.map((x) => x.id), ids.slice(0, max));
 });
 
 test('quota: user_remaining <= user_limit', () => {

@@ -18,6 +18,8 @@ export const catalogConfig = {
   maxComparisonRows: 12,
   comparisonSubjects: { min: 2, max: 4 },
   disputePositions: { min: 2, max: 4 },
-  maxSummaryChars: 400, // SourceRef.summary (key_facts prefix, snippet_kind = summary)
+  // SourceRef.summary = the SAME «коротко» as in search results: truncateSummary() mirrors the SQL kf_prefix.
+  summaryChars: 260, // code points, like SQL left(); MUST equal settings.search.snippet_chars in the database
+  maxSummaryChars: 400, // UTF-16 cap of the client schema (> summaryChars + «…» for ordinary text)
   maxTextChars: 200, // source names, media titles, variety names
 } as const;

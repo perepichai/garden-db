@@ -321,6 +321,10 @@ v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block'
   `allowImportingTsExtensions` in `web/tsconfig.json` exists only because the shared catalog files import each other with
   `.ts` (needed by Node and Deno).
 - A test fails if the zod versions in `package.json` and `web/package.json` differ.
+- `SourceRef.summary`: `null` or `''` (empty key_facts) is a valid state, never a reason to drop a source; the UI then
+  hides the «Коротко:» label. The text is cut by `truncateSummary()`, which mirrors the SQL `kf_prefix` (tested against
+  values produced by the live SQL), so «коротко» is the same in search and in AI answers. `catalogConfig.summaryChars`
+  must equal `settings.search.snippet_chars` (260).
 - `modelOutputJsonSchema()` is NOT yet verified with Gemini / Groq structured output, and free-text fields written by the
   model are checked on shape only: both are planned for PR 11 (CLAUDE.md Design notes → «UI catalog follow-ups»).
 

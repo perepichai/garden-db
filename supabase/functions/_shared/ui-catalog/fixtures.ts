@@ -26,7 +26,7 @@ const src = (id: number, over: Partial<SourceRef> = {}): SourceRef => ({
 const sources: SourceRef[] = [
   src(101),
   src(102, { doc_type: 'answer', time: null, media_title: 'Тестове відео 101' }),
-  src(103, { date: null, date_approx: false }),
+  src(103, { date: null, date_approx: false, summary: null }), // no summary: a valid state (empty key_facts)
 ];
 
 const claim = (id: string, source_ids: number[], qualifier?: string) => ({
