@@ -121,7 +121,7 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
   it('shows the qualifier of a conditional claim', async () => {
     const { el } = await render(fixtures.variety_card as AskResponse);
     expect(el.querySelectorAll('[data-testid="claim"]')[1].textContent).toContain(
-      '(умова-заглушка)',
+      'Заглушка твердження c2, якщо умова-заглушка.',
     );
   });
 
@@ -137,6 +137,13 @@ describe('AnswerView (claims, source chips, «Звідки це»)', () => {
     const { el } = await render(fixtures.disputes as AskResponse);
     const views = [...el.querySelectorAll('[data-view]')].map((b) => b.getAttribute('data-view'));
     expect(views).toEqual(fixtures.disputes.blocks.map((b) => b.view));
+  });
+
+  // jsdom has no layout: this only guards the class that keeps a wide table from stretching a narrow page.
+  it('lets every block shrink below its content width (min-w-0 on the grid item)', async () => {
+    const { el } = await render(fixtures.comparison as AskResponse);
+    expect(el.querySelector('gdb-block-host')?.classList).toContain('min-w-0');
+    expect(el.querySelector('[role="region"]')?.classList).toContain('relative');
   });
 
   it('shows a timing answer like any answer (no «Коли» label)', async () => {

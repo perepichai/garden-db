@@ -43,3 +43,39 @@ const SOURCE_FORMS: Record<string, string> = {
 /** The source chip label: «джерело» for one, else «2 джерела» / «5 джерел» / «21 джерело». No bare numbers. */
 export const sourcesLabel = (n: number): string =>
   n === 1 ? 'джерело' : `${n} ${SOURCE_FORMS[plural.select(n)] ?? 'джерела'}`;
+
+// ---- structured blocks (variety_card, comparison, value_list, disputes) -----------------------------------------------
+
+/**
+ * A conditional value: «[значення], якщо [умова]». The condition loses its own leading «якщо» / «если» and final
+ * punctuation (no «якщо якщо»); the claim's final punctuation («.», «?», «...», «…») moves after the condition. In a
+ * claim of several sentences the condition lands on the last one (TODO(PR 11): the prompt must prevent this).
+ */
+export const conditionalText = (text: string, qualifier: string): string => {
+  const condition = qualifier
+    .trim()
+    .replace(/^(?:якщо|если)(?=[\s,:]|$)[\s,:]*/iu, '')
+    .replace(/[\s.,;:!?…]+$/u, '');
+  if (!condition) return text.trim();
+  const [, body, end] = /^(.*?)[\s,;:]*([.!?…]*)$/su.exec(text.trim())!;
+  return `${body}, якщо ${condition}${end || '.'}`;
+};
+
+/** «Плід» → «плід» for a running list; «S-алелі» stays (the second character is not a lowercase letter). */
+export const lowerFirst = (label: string): string =>
+  /^\p{Lu}\p{Ll}/u.test(label) ? label[0].toLocaleLowerCase('uk') + label.slice(1) : label;
+
+/** The one line at the bottom of a variety card: «Немає даних про: плід, S-алелі, урожайність.» */
+export const missingLine = (labels: readonly string[]): string =>
+  `Немає даних про: ${labels.map(lowerFirst).join(', ')}.`;
+
+export const DISPUTED = 'Джерела кажуть різне:';
+
+/**
+ * Under a disputes block: «Відкрийте обидва джерела й вирішіть самі.» The number is of DIFFERENT sources cited by the
+ * positions (not of positions): one → «джерело», two → «обидва джерела», more → «усі джерела».
+ */
+export const disputesAdvice = (sources: number): string => {
+  const what = sources === 1 ? 'джерело' : sources === 2 ? 'обидва джерела' : 'усі джерела';
+  return `Відкрийте ${what} й вирішіть самі.`;
+};

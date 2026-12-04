@@ -7,7 +7,9 @@ import { blockRegistry } from './registry';
 @Component({
   selector: 'gdb-block-host',
   imports: [NgComponentOutlet],
-  host: { class: 'block' },
+  // min-w-0: the host is a grid item; without it a wide block (the comparison table) stretches the page on a phone
+  // instead of scrolling inside its own region.
+  host: { class: 'block min-w-0' },
   // error() is checked first: value() throws while the resource is in the error state.
   template: `@if (component.error()) {
       <p class="notice text-sm" role="alert" data-testid="block-failed">

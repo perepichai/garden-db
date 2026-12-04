@@ -196,7 +196,7 @@ Statuses `confirmed | conditional | disputed | not_found` stay in the data. The 
 UI wording (plain language for non-technical users):
 - confirmed → just the value + source chip;
 - conditional → «[значення], якщо [умова]» + chip;
-- disputed → soft note «Джерела кажуть різне:» with each version + its chip; under a `disputes` block: «Відкрийте обидва джерела й вирішіть самі.»;
+- disputed → soft note «Джерела кажуть різне:» with each version + its chip; under a `disputes` block: «Відкрийте обидва джерела й вирішіть самі.» (counted by different sources: one → «Відкрийте джерело…», more than two → «Відкрийте усі джерела…»);
 - not_found attributes are collapsed into one line at the bottom of the card: «Немає даних про: плід, S-алелі, урожайність.»
 
 ### Sources in the UI
@@ -338,6 +338,10 @@ These are binding design inputs for Stage 2 (Edge Function `search`), Stage 3 (`
   - `subjects`, `context`, `topic`, `qualifier`: strip URLs/HTML, cap the length, run the name_flag check;
   - `dispute_ids`: keep only PUBLISHED disputes visible to anon;
   - nothing in these fields may carry an agronomic fact that is not backed by a claim with `source_ids`.
+- **PR 11, conditional claims and duplicates** (from the PR 7 review):
+  - the UI builds «[claim], якщо [qualifier]»: the prompt asks for a one-sentence claim when it has a `qualifier` (otherwise the condition lands on the last sentence only), and for a qualifier that is a bare condition (no leading «якщо», no final punctuation), phrased to read after «якщо»;
+  - language: the UI word is Ukrainian «якщо», the claim follows the question's language; decide in PR 11 how a Russian-language claim and its qualifier are worded so the sentence does not mix languages;
+  - duplicates pass the shared schemas: a second cell of the same subject in a comparison row is silently not shown (with its claims), and a repeated variety attribute `key` gives a repeated track key. The server validation merges or drops them (and the schema may reject them).
 - **PR 10/11:** the server builds `SourceRef.summary` with `truncateSummary()` — the same cut as the SQL `kf_prefix`, so «коротко» matches the search results (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it). An empty summary is sent as `null` or `''` and is valid. If `settings.search.snippet_chars` changes, change `catalogConfig.summaryChars` too.
 
 ### Takedown and hiding
