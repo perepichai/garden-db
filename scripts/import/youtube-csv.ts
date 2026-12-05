@@ -1,6 +1,7 @@
 // Adapter: YouTube spreadsheet exports (answers / transcripts / videos CSV + handbook.md)
 // -> common document schema. All source-specific knowledge lives in sources/<id>.config.ts.
 import { loadReview, reviewDisputes, type FoundDispute } from '../lib/disputes.ts';
+import { applyCorrections, loadCorrections } from '../lib/corrections.ts';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -192,8 +193,13 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   const redactRe = new RegExp(config.phoneRedaction.pattern, 'gu');
   const authorCommentRe = new RegExp(config.authorCommentQuestionPattern, 'u');
 
+  // owner-approved corrections of single cells, applied to the raw rows BEFORE any processing (incl. the name rules)
+  const corrections = loadCorrections(join(dataDir, config.files.corrections), ['answer', 'transcript']);
+  let corrected = 0;
+
   // ---- answers -------------------------------------------------------------
   const aRead = readCsv(join(dataDir, config.files.answers), config.columns.answers);
+  corrected += applyCorrections(corrections, 'answer', aRead.rows);
   checks.push({ ...aRead.check, file: config.files.answers });
   const cropSamples: { no: string; crops: string[]; hit: string }[] = [];
   const cropCounts = new Map<string, number>();
@@ -333,6 +339,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
 
   // ---- transcripts ---------------------------------------------------------
   const tRead = readCsv(join(dataDir, config.files.transcripts), config.columns.transcripts);
+  corrected += applyCorrections(corrections, 'transcript', tRead.rows);
   checks.push({ ...tRead.check, file: config.files.transcripts });
   for (const r of tRead.rows) {
     if (!r.fragment_text) { emptyRecords.push(`transcript №${r.no} (no text)`); continue; }
@@ -643,6 +650,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
         name_like_openings_removed_by_general_rule: nameScrub.nameLikeOpenings, // audit list: names-review.csv (local only)
       },
       record_specific_redactions: redactionLog, // every rule must have hits > 0
+      owner_corrections_applied: corrected,
       question_author_handles_found_in_output: handlesInOutput,
       author_phone_redacted_in_text_clean: phoneRedacted,
       phone_like_flagged_for_manual_review_not_masked: phoneFlagged,

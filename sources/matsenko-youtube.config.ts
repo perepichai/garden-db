@@ -27,6 +27,7 @@ export default {
     videos: 'videos.csv',
     handbook: 'handbook.md',
     disputeReview: 'dispute-review.json', // the owner's decisions on the contradictions (private, in data/)
+    corrections: 'keyfacts-corrections.json', // the owner's corrections of single cells (private, in data/); required
   },
 
   defaults: { crop: 'sweet_cherry', language: 'ru', fts_config: 'russian' },
