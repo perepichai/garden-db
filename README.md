@@ -368,6 +368,11 @@ one model call and the server-side validation of its reply. The site still uses 
 
 ## Owner corrections of single cells
 
+Editorial rule for a summary line (`key_facts`, the only text shown publicly): it states only what its own record says.
+No added figures, years or ratings, no facts from other records, no editor's guesses, service notes or internal record
+numbers (the quality report lists «№N» mentions: `context.summaries_citing_record_numbers`). Uncertainty from noisy subtitles
+stays, marked «(?)». The date of a reply is shown on its card from the record, not from the line.
+
 `data/<source_id>/keyfacts-corrections.json` (private; `files.corrections` in the source config; **back it up with
 `data/`**): `{ "corrections": [{ "type": "answer" | "transcript", "no", "field", "old_sha256", "new", "why" }] }`.
 `field` is the English column name of the config (`key_facts`, `fragment_text`, `entities`, …) and `old_sha256` the hash

@@ -26,9 +26,8 @@ export const notNames: { id: string; words: string[] }[] = [
   { id: 'UgzouW4-9T_UlbBaNnN4AaABAg.ATIJO2sYfwiATIMr3l6F-_', words: ['Звісно'] }, // answer №301
   { id: 'UgzaKL1OaTy1Wvhohy14AaABAg.ATINbL9raDoATIRXqsj2cq', words: ['Подивіться'] }, // answer №305
   { id: 'Ugzoy10Jx_vVR5ZoHsZ4AaABAg.ATRbL6u_jFzATRz_vbW3vQ', words: ['Боже', 'Краса'] }, // answer №319
-  { id: 'UgxRZAYpXqdO9NzvZEF4AaABAg.ATjbLQhcjhvATjxOiFvd9l', words: ['Дополнение'] }, // answer №344
   { id: 'UgxRZAYpXqdO9NzvZEF4AaABAg.ATjbLQhcjhvAVHpRPJWWd1', words: ['Позиция'] }, // answer №345
-  { id: 'Ugw4L5dcYc9uvifVU-N4AaABAg.AUbEZCu20QYAUmtrOCKt4n', words: ['Ответ', 'Пародія'] }, // answer №349
+  { id: 'Ugw4L5dcYc9uvifVU-N4AaABAg.AUbEZCu20QYAUmtrOCKt4n', words: ['Пародія'] }, // answer №349
   { id: 'Ugw4L5dcYc9uvifVU-N4AaABAg.AUbEZCu20QYAVHq46xkaGf', words: ['Пародія'] }, // answer №350
   { id: 'UgwtL-WH53woZB91Tf94AaABAg.AUhWTxuz9LsAUhgOdBFbrO', words: ['Фелко'] }, // answer №434
   { id: 'UgwacTxlhavevWhBPpN4AaABAg.AUhtqmseEHnAUjgTmN2GCs', words: ['Взагалі'] }, // answer №447
