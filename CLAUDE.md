@@ -18,9 +18,10 @@ The platform must NOT be tied to any single source or crop. Sources and crops ar
 
 - Supabase — Free plan only. Do not suggest upgrading the organization, Pro, compute add-ons, custom domain, PITR, paid extensions. No payment method is added.
 - Gemini API — only a key from Google AI Studio in a project WITHOUT a linked billing account.
+- Groq is not connected (owner decision 2026-12-05); if it ever is: Free plan only, with the dashboard warnings below.
 - Frontend hosting — GitHub Pages (public repository).
 - Dependencies — open source only, MIT or compatible license; check the license before installing.
-- Before every action in the Supabase / Google / GitHub dashboards that carries any risk of charges, explicitly warn me: what to click and what NOT to click.
+- Before every action in the Supabase / Google / GitHub (and, if connected, Groq) dashboards that carries any risk of charges, explicitly warn me: what to click and what NOT to click.
 
 ## Privacy, repository, copyright
 
@@ -73,7 +74,7 @@ Binding like this file. Code comments and migrations that cite «CLAUDE.md …»
 | [edge-security.md](docs/spec/edge-security.md) | writing any Edge Function: client identity, quotas, the shared gate |
 | [ask.md](docs/spec/ask.md) | working on the `ask` pipeline: quotas, retrieval, providers, `ai_log` (Stage 3) |
 | [agentic-ui.md](docs/spec/agentic-ui.md) | touching the answer contract: intents, response envelope, block catalog, validation (Agentic UI v1) |
-| [ui.md](docs/spec/ui.md) | working in `web/`: pages, UI copy, sources sheet, Angular architecture, tokens, frontend security (Stage 5) |
+| [ui.md](docs/spec/ui.md) | working in `web/` or `_shared/ui-catalog`: pages, UI copy, sources sheet, Angular architecture, tokens, frontend security (Stage 5) |
 | [summaries.md](docs/spec/summaries.md) | generating variety cards or topic summaries (Stage 4) |
 | [quality.md](docs/spec/quality.md) | testing search, AI answers or safeguards (Stage 6) |
 | [stage7-agui.md](docs/spec/stage7-agui.md) | only for CopilotKit / AG-UI (Stage 7) |

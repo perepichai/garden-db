@@ -52,6 +52,7 @@ SourceRef = { id: number; source_name: string; doc_type: string; url: string /* 
 
 - Claim text: plain text, ≤ `config.maxClaimChars`, in the question's language; URLs/HTML/markup stripped (see CLAUDE.md «Evidence rules»). `qualifier` = a condition such as «на ВСЛ-2».
 - Never in the response: commenters' questions, names of private persons, full texts.
+- `SourceRef.summary` is the same cut as the search snippet (`truncateSummary()` mirrors the SQL `kf_prefix`; `catalogConfig.summaryChars` = `settings.search.snippet_chars`); an empty summary (`null` or `''`) is valid. The server builds `SourceRef.summary` with `truncateSummary()` (the client schema caps it at `maxSummaryChars` and would otherwise drop the source together with the claims citing it). If `settings.search.snippet_chars` changes, change `catalogConfig.summaryChars` too.
 
 ### Block catalog (closed)
 | view | props (zod) | notes |

@@ -10,7 +10,7 @@ Part of the project instructions: [CLAUDE.md](../../CLAUDE.md) (its rules apply 
 6. To the client: claims with clickable [n] + list of sources (id, source name, type, url, date) + quota state.
 7. ai_log: question, source_ids, provider, not_found, name_flag (boolean), time. No IP and no personal data.
 
-**Later:** Groq (Free plan only) as a second provider: the code is kept, disabled by `ask.providers` in `ai.config.ts`; its structured output is not yet verified with a real call.
+**Later:** Groq (Free plan only) as a second provider: the code is kept, disabled by `ask.providers` in `ai.config.ts`; before enabling it, check the CURRENT official docs for structured output and free-tier limits (do not rely on memory; confirm on the account's Limits page) and verify with one real call counted against the daily budget (not done yet).
 
 ## Model output and free text
 

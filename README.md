@@ -334,7 +334,7 @@ one model call and the server-side validation of its reply. The site still uses 
   4. records with identical text (`content_hash`) are one context block citing all of them; a record without an `https`
      link is dropped, since nothing could cite it;
   5. entity hints: variety / rootstock / product / term names of the `synonyms` table found in the question.
-- **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.providers`): counted in estimated tokens
+- **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.models`): counted in estimated tokens
   (characters / `charsPerToken`) per provider, instructions and schema included. Found records go in search rank order,
   each as summary line (600 chars) + question (200) + excerpt of the text (700), never the full text; the first record
   that does not fit ends the list. Previous / next fragments only around the first 3 transcript hits, while room is
