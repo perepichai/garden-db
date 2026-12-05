@@ -39,6 +39,8 @@ export interface PiiOptions {
   rules: PiiRules;
   namePlaceholder: string;
   contactPlaceholder: string;
+  /** Words (lower case, ё->е) the owner's audit shows are not names in THIS record (record key as passed to scrub). */
+  notNames?: ReadonlyMap<string, ReadonlySet<string>>;
   protectedRanges?: (text: string) => Range[]; // vocabulary phrases and public persons
 }
 export interface Leftover { record: string; field: string; kind: string; token: string; context: string; reason: string }
@@ -214,6 +216,20 @@ export function buildPii(o: PiiOptions) {
       for (let k = spans.length - 1; k >= 0; k--) if (NAME_KINDS.includes(spans[k].kind)) spans.splice(k, 1);
       if (before !== spans.length) log.redacted['kept_by_recommended_seller_rule'] = (log.redacted['kept_by_recommended_seller_rule'] ?? 0) + (before - spans.length);
     }
+    // words audited as non-names in this record: a name finding made of them alone is dropped. A finding that also holds
+    // any other word stays whole, and contacts, handles and the owner's private names and pairs are never dropped.
+    const audited = o.notNames?.get(record);
+    if (audited) {
+      for (let k = spans.length - 1; k >= 0; k--) {
+        const sp = spans[k];
+        // nicknames (digits, underscores) are never audited away; initials only when they are the public ones
+        if (!SHIELDABLE.includes(sp.kind) || sp.kind === 'nickname' || privatePairs.some((p) => norm(sp.token).includes(p))) continue;
+        const runs = [...sp.token.matchAll(/\p{L}+/gu)].map((m) => norm(m[0]));
+        const long = runs.filter((w) => w.length >= 2);
+        const letters = runs.filter((w) => w.length === 1).join('');
+        if (long.length && long.every((w) => audited.has(w)) && (!letters || pubInitials.has(letters))) spans.splice(k, 1);
+      }
+    }
     // protected phrases are not names. A person may be called like a variety, so see `unshield` for how much a hit
     // is allowed to suppress. Never for contacts, handles or the owner's private names.
     const shielded = o.protectedRanges?.(text) ?? [];
@@ -260,13 +276,16 @@ export function buildPii(o: PiiOptions) {
     const all = o.protectedRanges?.(text) ?? [];
     const shielded = kind === 'propagated' ? phrases(all) : all;
     // test every hyphen-separated part of a word on its own ("<имя>-слово" must not hide the name)
+    // an audit spares a word from other records' names only: within the record, a word that is also part of a removed
+    // finding there contradicts its entry and goes
+    const audited = kind === 'propagated' ? undefined : o.notNames?.get(record);
     return text.replace(WORD, (w: string, at: number) => {
       let offset = at;
       return w.split('-').map((part) => {
         const start = offset;
         offset += part.length + 1;
         const n = norm(part);
-        if (n.length < 4) return part;
+        if (n.length < 4 || (audited?.has(n) && !privateHit(n))) return part;
         const hit = list.some((t) => n === t || (n.startsWith(t) && n.length - t.length <= 3));
         if (!hit) return part;
         if (!privateHit(n) && overlaps(shielded, start, start + part.length)) {

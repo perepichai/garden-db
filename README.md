@@ -537,8 +537,10 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   pair with an unknown word, initials, nicknames, the asker's name and a form of address are still replaced unless a
   longer phrase, a cue («сорт», «подвой», «препарат») or a list of such names says otherwise (for the asker's name only
   a longer phrase counts; a word before a comma in running text is not a form of address). What the word rules and the
-  propagation suppressed is listed in the local `prepared/pii-shielded.csv`. Some places and
-  ordinary words are still over-replaced (open [data-quality] issue). The lists of public and private names are in the LOCAL file
+  propagation suppressed is listed in the local `prepared/pii-shielded.csv`. Words the rules still take for a person (places, ordinary words,
+  brands, varieties) are audited **per record** in `sources/vocab/<id>.not-names.ts` (never personal names): they are kept
+  in that record only, a finding that holds any other word stays whole, and private names, contacts and handles are never
+  affected. The quality report lists entries that no longer match (`audited_non_names_missing`). The lists of public and private names are in the LOCAL file
   `data/<source_id>/pii-rules.json` (never committed: **back it up together with `data/`**). An independent scanner
   (`npm run` → `node scripts/pii-scan.ts <id> --rules`) and an oracle (every removed surname must be absent from every
   text column; the owner may add the reviewer's own list to `data/<id>/pii-oracle.txt`) verify the result.
