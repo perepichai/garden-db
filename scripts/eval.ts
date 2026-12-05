@@ -1,11 +1,11 @@
 // Usage: node --env-file=.env scripts/eval.ts [--label <name>] [--save] [--cache-only] [--compare <baseline.json>]
 // Search-quality eval on a FIXED graded set (eval/queries.json: query text + source_doc_id + grade only).
 //   grade 2 = directly answers the query, grade 1 = related / partial (graded from summary lines, independent of ranking).
-// Runs every query through the RPC search_documents with the service role (SUPABASE_SERVICE_ROLE_KEY in .env) and the
-// same arguments the `search` gate builds, not through the gate (no gate quota, no rate limit), twice:
+// Runs every query through the RPC search_documents via the linked Supabase CLI (no database key on this machine), with
+// the same arguments the `search` gate builds, not through the gate (no gate quota, no rate limit), twice:
 //   "vectors" = with the query embedding (production behaviour), "text" = FTS + trigram only (quota-exhausted fallback).
 // Query vectors are cached locally (data/<source>/prepared/query-vectors-cache.json, gitignored), so a re-run spends NO
-// Gemini quota. Only query texts missing from the cache are embedded (1 request each); --cache-only forbids that.
+// Gemini quota. Only query texts missing from the cache are embedded (one batch request); --cache-only forbids that.
 // Metrics per query: nDCG@5 (gain 2^grade-1), relevant-in-top-3, relevant-in-top-5 (counts of graded records), MRR
 // (first graded record). Totals are macro averages; "excl. small" leaves out queries with fewer than 3 graded records.
 // --save writes eval/baseline-<date>.json (ranked source_doc_ids + metrics, still ids only).
@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { aiConfig } from '../supabase/functions/_shared/ai.config.ts';
 import { normalizeQuery, normalizeVector } from '../supabase/functions/_shared/gate.ts';
-import { createSearch, serviceKeyFrom } from './lib/eval-search.ts';
+import { cliRunner, createSearch } from './lib/eval-search.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -24,8 +24,8 @@ const save = flag('--save');
 const compareWith = opt('--compare');
 const label = opt('--label') ?? 'current-ranking';
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? 'https://njiyvopbfxwjwqzghuxy.supabase.co'; // public; override for another project
-const CACHE = join(root, 'data', process.env.EVAL_SOURCE ?? 'matsenko-youtube', 'prepared', 'query-vectors-cache.json');
+const source = process.env.EVAL_SOURCE ?? 'matsenko-youtube';
+const CACHE = join(root, 'data', source, 'prepared', 'query-vectors-cache.json');
 const cfg = aiConfig.embedding;
 const TOP = 10; // fetch 10, score the top 5
 
@@ -34,12 +34,13 @@ const set: { version: number; queries: EvalQuery[] } = JSON.parse(readFileSync(j
 
 const fail = (message: string): never => { console.error(message); process.exit(1); };
 
-// --- database access (checked first: nothing is spent when it is not configured) ---
-let search: ReturnType<typeof createSearch>;
+// --- database access (checked first: nothing is spent when the CLI cannot reach the database) ---
+if (!/^[a-z0-9-]+$/.test(source)) fail('EVAL_SOURCE must be a source id');
+const db = createSearch(cliRunner(root, `data/${source}/prepared/_eval-query.sql`), TOP);
 try {
-  search = createSearch({ url: SUPABASE_URL, key: serviceKeyFrom(process.env), limit: TOP, fetch });
+  db.check();
 } catch (e) {
-  search = fail((e as Error).message);
+  fail((e as Error).message);
 }
 
 // --- query vectors (cache first; Gemini only for texts that are not cached) ---
@@ -94,7 +95,7 @@ type Mode = 'vectors' | 'text';
 const results: Record<Mode, { q: string; group: string; small: boolean; graded: number; top5: string[]; m: Metrics }[]> = { vectors: [], text: [] };
 for (const x of set.queries) {
   for (const mode of ['vectors', 'text'] as Mode[]) {
-    const ranked = await search(x.q, mode === 'vectors' ? cache[x.q] : null);
+    const ranked = db.search(x.q, mode === 'vectors' ? cache[x.q] : null);
     results[mode].push({ q: x.q, group: x.group, small: !!x.small, graded: Object.keys(x.relevant).length, top5: ranked.slice(0, 5), m: score(ranked, x.relevant) });
   }
 }

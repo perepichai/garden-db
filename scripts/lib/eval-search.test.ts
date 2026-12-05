@@ -1,63 +1,37 @@
-// Run: node --test scripts/lib/eval-search.test.ts (no network, no secrets: fake fetch, invented keys).
+// Run: node --test scripts/lib/eval-search.test.ts (no network, no CLI: a fake runner).
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { SERVICE_KEY_VAR, checkedUrl, createSearch, serviceKeyFrom } from './eval-search.ts';
+import { cliRunner, createSearch, explainFailure, searchSql } from './eval-search.ts';
 
-const KEY = 'sb_secret_invented';
-const URL_ = 'https://example.supabase.co';
-
-const recorder = (reply: () => Response) => {
-  const calls: { url: string; headers: Record<string, string>; body: any }[] = [];
-  const fake = (async (url: any, init: any) => {
-    calls.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
-    return reply();
-  }) as typeof fetch;
-  return { calls, fake };
+const recorder = (reply: string) => {
+  const sql: string[] = [];
+  return { sql, run: (s: string) => { sql.push(s); return reply; } };
 };
-const rows = () => new Response(JSON.stringify([{ source_doc_id: 'a' }, { source_doc_id: 'b' }]), { status: 200 });
+const ok = JSON.stringify({ boundary: 'x', rows: [{ source_doc_id: 'a' }, { source_doc_id: 'b' }] });
+const failing = (stderr: string) => () => { throw Object.assign(new Error('Command failed: …'), { stderr }); };
 
-test('calls search_documents with the arguments the gate builds, never options', async () => {
-  const { calls, fake } = recorder(rows);
-  const search = createSearch({ url: URL_, key: KEY, limit: 10, fetch: fake });
-  assert.deepEqual(await search('  калій   восени ', [0.5]), ['a', 'b']);
-  await search('калій', null);
-  assert.equal(calls[0].url, `${URL_}/rest/v1/rpc/search_documents`);
-  assert.deepEqual(calls[0].body, { query_text: 'калій восени', query_embedding: [0.5], filters: {}, result_limit: 10 });
-  assert.equal(calls[1].body.query_embedding, null);
-  assert.equal(calls[0].headers.apikey, KEY);
-  assert.equal(calls[0].headers.authorization, undefined);
+test('calls search_documents with the arguments the gate builds, never options', () => {
+  const { sql, run } = recorder(ok);
+  assert.deepEqual(createSearch(run, 10).search('  калій   восени ', [0.5, -1e-7]), ['a', 'b']);
+  assert.equal(sql[0], "select source_doc_id from public.search_documents(query_text => $e0$калій восени$e0$, query_embedding => '[0.5,-1e-7]'::jsonb, filters => '{}'::jsonb, result_limit => '10'::jsonb)");
+  assert.match(searchSql('калій', null, 10), /query_embedding => null,/);
+  assert.doesNotMatch(sql[0], /options/);
 });
 
-test('a refused or unreachable database fails loudly without the key, the address or the body', async () => {
-  const refused = recorder(() => new Response(JSON.stringify({ message: `bad ${KEY}` }), { status: 401 }));
-  const down = (async () => { throw new Error(`cannot reach ${URL_} with ${KEY}`); }) as typeof fetch;
-  for (const [fake, want] of [[refused.fake, /HTTP 401/], [down, /no answer/]] as const) {
-    await assert.rejects(createSearch({ url: URL_, key: KEY, limit: 10, fetch: fake })('калій', [0.123]), (e: Error) => {
-      assert.match(e.message, want);
-      assert.doesNotMatch(e.message, /sb_secret|supabase\.co|0\.123/);
-      return true;
-    });
+test('the query text cannot leave its quotes, and only numbers go into a vector', () => {
+  assert.match(searchSql("x $e0$); drop table t; -- '", null, 10), /query_text => \$e1\$x \$e0\$\); drop table t; -- '\$e1\$,/);
+  assert.match(searchSql('x $e0', null, 10), /\$e1\$x \$e0\$e1\$/);
+  assert.throws(() => searchSql('x', ["1'"] as any, 10), /not numeric/);
+  assert.throws(() => searchSql('   ', null, 10), /not a query/);
+  assert.throws(() => cliRunner('.', 'a b.sql'), /unsafe/);
+});
+
+test('a CLI that is not linked or not logged in fails loudly and says what to run', () => {
+  assert.throws(() => createSearch(failing('Cannot find project ref. Have you run supabase link?'), 10).check(), /not linked.*supabase link/);
+  for (const stderr of ['unexpected status 401: {"message":"Invalid access token"}', 'Access token not provided. Supply an access token']) {
+    assert.throws(() => createSearch(failing(stderr), 10).check(), /not logged in.*supabase login/);
   }
-});
-
-const withKey = (value: string) => serviceKeyFrom({ [SERVICE_KEY_VAR]: value });
-
-test('the key must be a secret key, and goes only to a Supabase or local address', () => {
-  assert.throws(() => serviceKeyFrom({}), /SUPABASE_SERVICE_ROLE_KEY is missing/);
-  assert.throws(() => withKey('sb_publishable_x'), /publishable/);
-  assert.throws(() => withKey('sb_secret a'), (e: Error) => !e.message.includes('sb_secret a'));
-  assert.equal(withKey(` ${KEY} `), KEY);
-  assert.equal(checkedUrl('http://127.0.0.1:54321'), 'http://127.0.0.1:54321');
-  for (const bad of ['http://example.supabase.co', 'https://example.com', 'nonsense']) assert.throws(() => checkedUrl(bad), /SUPABASE_URL/);
-});
-
-test('npm run eval stops at once when the key is missing', () => {
-  const run = spawnSync(process.execPath, [resolve(import.meta.dirname, '..', 'eval.ts')], {
-    env: { ...process.env, [SERVICE_KEY_VAR]: '', GEMINI_API_KEY: '' }, encoding: 'utf8', timeout: 30_000,
-  });
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /SUPABASE_SERVICE_ROLE_KEY is missing/);
-  assert.equal(run.stdout, '');
+  assert.equal(explainFailure('npm notice run x\nunexpected status 400: ERROR sbp_abc123'), 'unexpected status 400: ERROR sbp_…');
+  assert.throws(() => createSearch(() => 'Confirmation required', 10).check(), /no readable result/);
+  assert.throws(() => createSearch(recorder('{"rows":[{"id":1}]}').run, 10).search('x', null), /unexpected shape/);
 });

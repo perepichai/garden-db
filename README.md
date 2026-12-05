@@ -72,8 +72,8 @@ Notes:
 
 - **Always pass `--remote`** to Supabase CLI commands (`db push`, `db query`...). In CLI v3 the default target is a local
   Docker stack that we do not use.
-- Keys live only in `.env` (gitignored). The `service_role` key is needed locally **only for `npm run eval`**
-  (Edge Functions receive it from Supabase automatically). It bypasses RLS: never paste keys into chats, issues or commits.
+- Keys live only in `.env` (gitignored). The `service_role` key is **not needed locally**: Edge Functions receive it
+  from Supabase automatically. Never paste keys into chats, issues or commits.
 - A pre-commit hook (`.githooks/`, enabled with `git config core.hooksPath .githooks`) blocks `data/`, `.env`,
   key files, big files and secret patterns from being committed. This repository is **public**.
 
@@ -163,19 +163,19 @@ entity + topic queries) with 125 graded records. It stores only the query text, 
 of the search results. Queries with fewer than 3 graded records are marked `small` (coarse metrics).
 
 ```
-npm run eval                                   # run against the live DB (service role; cached query vectors)
+npm run eval                                   # live DB through the linked Supabase CLI; cached query vectors
 npm run eval -- --compare eval/baseline-2026-12-04.json
 npm run eval -- --save --label "<what changed>"   # writes eval/baseline-<date>.json (ranked ids + metrics)
 ```
 
-The script calls the `search_documents` RPC with the service role (`SUPABASE_SERVICE_ROLE_KEY` in the local `.env`; the
-run fails without it) and the arguments the `search` gate builds, not through the gate, so it spends no gate quota. It
-runs each query twice: with the query vector (production) and text-only (FTS + trigram, the fallback when the embedding
-quota is exhausted). Query vectors are cached in `data/<source>/prepared/query-vectors-cache.json` (gitignored); only
-query texts missing from the cache are embedded and the number is printed (`--cache-only` forbids that). Metrics:
-nDCG@5 (gain 2^grade-1), `rel@3` / `rel@5` (graded records in the top 3 / 5), MRR. Totals are macro averages. Only
-graded records count, so absolute numbers understate quality; use the set to **compare** configurations, never as an
-absolute score. Rule: a change is accepted only if the total improves and no single query regresses badly.
+The script calls `search_documents` through the linked Supabase CLI (`npx supabase login` + `link`, no database key on
+the laptop) with the arguments the `search` gate builds, not through the gate, twice: with the query vector
+(production) and text-only (FTS + trigram, the fallback when the embedding quota is exhausted). Query vectors are cached in
+`data/<source>/prepared/query-vectors-cache.json` (gitignored); only query texts missing from the cache are embedded
+(1 Gemini request each; `--cache-only` forbids that). Metrics: nDCG@5 (gain 2^grade-1), `rel@3` / `rel@5` (graded
+records in the top 3 / 5), MRR. Totals are macro averages. Only graded records count, so absolute numbers understate
+quality; use the set to **compare** configurations, never as an absolute score. Rule: a change is accepted only if the
+total improves and no single query regresses badly.
 
 **Baseline 2026-12-04** (current ranking: vector 1, FTS 1, trigram 0.5, entity 0; `eval/baseline-2026-12-04.json`):
 

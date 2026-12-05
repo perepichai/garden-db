@@ -1,52 +1,81 @@
-// How the search eval reaches the database: `search_documents` with the service role, with the SAME server-built
-// arguments as the `search` gate (never `options`), but not through the gate itself, so an eval run spends no gate quota
-// and meets no rate limit. Nothing here ever puts the key, a request body or the project URL into a message.
-import { serviceRpc } from '../../supabase/functions/_shared/edge.ts';
+// How the search eval reaches the database: `search_documents` through the linked Supabase CLI, like imports and backups
+// (no key or database password on this machine). The arguments are built here the way the `search` gate builds them
+// (never `options`); going around the gate spends none of its quotas and meets no rate limit.
+// The CLI runs it as a database admin, not read-only (its read-only role may not execute the function): the only
+// statements this file can produce are the two SELECTs below.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { queryText } from '../../supabase/functions/_shared/gate.ts';
 
-export const SERVICE_KEY_VAR = 'SUPABASE_SERVICE_ROLE_KEY';
+/** Runs one SQL statement and returns the CLI's JSON output; throws with the CLI's own message in `stderr`. */
+export type RunSql = (sql: string) => string;
 
-/** A key that can travel in a header. Anything else would be echoed back by the runtime's own «invalid header» error. */
-const HEADER_SAFE = /^[\x21-\x7e]+$/;
-
-export const serviceKeyFrom = (env: Record<string, string | undefined>): string => {
-  const key = env[SERVICE_KEY_VAR]?.trim();
-  if (!key) throw new Error(`${SERVICE_KEY_VAR} is missing: add the project's secret (service_role) key to the local .env (see .env.example)`);
-  if (!HEADER_SAFE.test(key)) throw new Error(`${SERVICE_KEY_VAR} contains spaces or non-ASCII characters: copy the key again`);
-  if (key.startsWith('sb_publishable_')) throw new Error(`${SERVICE_KEY_VAR} holds the publishable key; the eval needs the secret (service_role) key`);
-  return key;
-};
-
-/** The key is only ever sent to a Supabase project over https, or to a local stack. */
-export const checkedUrl = (raw: string): string => {
-  const u = URL.canParse(raw) ? new URL(raw) : null;
-  const local = u?.hostname === 'localhost' || u?.hostname === '127.0.0.1';
-  if (!u || !(local || (u.protocol === 'https:' && u.hostname.endsWith('.supabase.co')))) throw new Error('SUPABASE_URL must be an https://….supabase.co address or a local one');
-  return u.origin;
-};
-
-export const createSearch = (o: { url: string; key: string; limit: number; fetch: typeof fetch }) => {
-  let status: number | null = null;
-  const rpc = serviceRpc({
-    env: { supabaseUrl: checkedUrl(o.url), serviceKey: o.key, hmacSecret: '', extraOrigins: [] },
-    fetch: async (input, init) => {
-      status = null;
-      const res = await o.fetch(input, init);
-      status = res.status;
-      return res;
-    },
-    log: () => {},
-  });
-  return async (q: string, vec: number[] | null): Promise<string[]> => {
-    const text = queryText(q);
-    if (text === null) throw new Error(`${q}: not a query the search gate would accept`);
-    let rows: unknown;
+/** `file` is relative to `root` and goes through a shell: no spaces or shell characters. */
+export const cliRunner = (root: string, file: string): RunSql => {
+  if (!/^[\w./-]+$/.test(file)) throw new Error(`unsafe SQL file path: ${file}`);
+  return (sql) => {
+    const path = join(root, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, sql);
     try {
-      rows = await rpc('search_documents', { query_text: text, query_embedding: vec, filters: {}, result_limit: o.limit });
-    } catch {
-      throw new Error(`${q}: search_documents failed (${status === null ? 'no answer from the database' : `HTTP ${status}`})`);
+      return execFileSync('npx', ['supabase', 'db', 'query', '--remote', '--yes', '-o', 'json', '-f', file], {
+        cwd: root, shell: true, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } finally {
+      rmSync(path, { force: true });
     }
-    if (!Array.isArray(rows) || rows.some((r) => typeof r?.source_doc_id !== 'string')) throw new Error(`${q}: search_documents returned an unexpected shape`);
-    return rows.map((r) => r.source_doc_id as string);
   };
 };
+
+/** A message for the person running the eval. Never the SQL, never anything that looks like a token. */
+export const explainFailure = (stderr: string): string => {
+  if (/cannot find project ref/i.test(stderr)) return 'the Supabase CLI is not linked to a project: run `npx supabase link --project-ref <ref>`';
+  if (/access token not provided|invalid access token|unexpected status 401/i.test(stderr)) return 'the Supabase CLI is not logged in (or the login expired): run `npx supabase login`';
+  const line = stderr.split(/\r?\n/).find((l) => /unexpected status|error/i.test(l) && !l.startsWith('npm '));
+  return line ? line.replace(/sbp_\w+/g, 'sbp_…').slice(0, 200) : 'no message from the CLI (is it installed? run `npm ci`)';
+};
+
+const rowsOf = (run: RunSql, sql: string): any[] => {
+  let out: string;
+  try {
+    out = run(sql);
+  } catch (e) {
+    throw new Error(`supabase db query failed: ${explainFailure(String((e as { stderr?: unknown }).stderr ?? ''))}`);
+  }
+  let rows: unknown;
+  try {
+    rows = JSON.parse(out.slice(out.indexOf('{'))).rows;
+  } catch {
+    rows = undefined;
+  }
+  if (!Array.isArray(rows)) throw new Error('supabase db query returned no readable result');
+  return rows;
+};
+
+/** A dollar-quoted literal whose tag cannot occur in the text. */
+const literal = (text: string): string => {
+  let n = 0;
+  while (`${text}$`.includes(`$e${n}$`)) n++;
+  return `$e${n}$${text}$e${n}$`;
+};
+
+export const searchSql = (q: string, vec: number[] | null, limit: number): string => {
+  const text = queryText(q);
+  if (text === null) throw new Error(`${q}: not a query the search gate would accept`);
+  if (vec && !vec.every((x) => Number.isFinite(x))) throw new Error(`${q}: the cached query vector is not numeric`);
+  if (!Number.isInteger(limit) || limit < 1) throw new Error(`bad result limit: ${limit}`);
+  return `select source_doc_id from public.search_documents(query_text => ${literal(text)}, query_embedding => ${vec ? `'${JSON.stringify(vec)}'::jsonb` : 'null'}, filters => '{}'::jsonb, result_limit => '${limit}'::jsonb)`;
+};
+
+export const createSearch = (run: RunSql, limit: number) => ({
+  /** Fails before anything is spent when the CLI cannot reach the database. */
+  check: (): void => {
+    rowsOf(run, 'select 1 as ok');
+  },
+  search: (q: string, vec: number[] | null): string[] => {
+    const rows = rowsOf(run, searchSql(q, vec, limit));
+    if (rows.some((r) => typeof r?.source_doc_id !== 'string')) throw new Error(`${q}: search_documents returned an unexpected shape`);
+    return rows.map((r) => r.source_doc_id as string);
+  },
+});
