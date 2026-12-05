@@ -12,15 +12,19 @@ const ANCHORED = [
 const WHOLE_DATE = /^\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}$/;
 const SHORT_RANGE = /^\d{1,5}\s*[–-]\s*\d{1,5}$/;
 
-// day.month, optionally «day-day.month» and a year
+// day.month, optionally «day-day.month» and a year (two digits only when attached by a dot)
 const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
-const DATE = String.raw`(?:${DAY}\s*[–—-]+\s*)?${DAY}\s*\.\s*(?:0[1-9]|1[0-2])(?!\d)(?:\.?\s*(?:19|20)\d\d(?!\d))?`;
+const DATE = String.raw`(?:${DAY}\s*[–—-]+\s*)?${DAY}\s*\.\s*(?:0[1-9]|1[0-2])(?!\d)(?:\.?\s*(?:19|20)\d\d(?!\d)|\.\d\d(?!\d|\.\d))?`;
 const DATES = String.raw`${DATE}(?:[\s.]*[–—,;-][\s.,;–—-]*${DATE})*`;
 const ONLY_DATES = new RegExp(`^${DATES}$`);
 // dates, possibly after ONE short number closed by a dash or a bracket (the tail of a designation or an allele)
 const NUMBER_AND_DATES = new RegExp(String.raw`^(?:[1-9]\d{0,2}\s*[)–—-][\s.)–—-]*)?${DATES}$`);
 const AMOUNT = String.raw`([1-9]\d{0,2}(?: \d{3})+|[1-9]\d{2,7})`; // plain, or grouped by thousands
 const AMOUNTS = new RegExp(String.raw`^${AMOUNT}\s*[–—-]+\s*${AMOUNT}$`);
+
+// «1 050 000 - …»: what looks like 0XX there is the thousands group of an amount (the broad candidate still sees it)
+const isAmountTail = (text: string, at: number, token: string) =>
+  /^0\d\d 000\s*[–—-]+\s*\d/.test(token) && /(?<![\d.])[1-9]\d{0,2} $/.test(text.slice(0, at));
 
 const digitsOf = (s: string) => s.replace(/\D/g, '').length;
 
@@ -44,7 +48,8 @@ const isSomethingElse = (s: string) =>
 export interface PhoneSpan { s: number; e: number; token: string }
 
 export function findPhones(text: string): PhoneSpan[] {
-  const anchored = ANCHORED.flatMap((re) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length })));
+  const anchored = ANCHORED.flatMap((re) => [...text.matchAll(re)].filter((m) => !isAmountTail(text, m.index, m[0]))
+    .map((m) => ({ s: m.index, e: m.index + m[0].length })));
   const spans = [...anchored];
   for (const m of text.matchAll(CANDIDATE)) {
     const token = m[0].trim();
