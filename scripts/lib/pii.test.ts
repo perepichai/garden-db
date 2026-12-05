@@ -101,7 +101,7 @@ test('what a protected phrase suppressed is listed for the owner', () => {
 });
 
 test('a word audited as a non-name is kept in that record only, and never shelters anything else', () => {
-  const entry = (no: string, ...words: string[]) => ({ type: 'answer', no, words });
+  const entry = (no: string, ...words: string[]) => ({ id: `c${no}`, words });
   const r = run(
     [
       answer('9401', 'Учтите! Поливайте.'),
@@ -122,7 +122,26 @@ test('a word audited as a non-name is kept in that record only, and never shelte
   assert.doesNotMatch(text('9405'), /Зорг|Тестландия/);
   assert.equal(text('9406'), 'Дальше идёт Тестландия и горы.');
   assert.equal(r.report.pii.oracle.occurrences_still_present, 0);
-  assert.deepEqual(r.report.pii.audited_non_names_missing, ['a9403: учтите', 'a9404: секретнов', 'a9999: учтите']);
+  assert.deepEqual(r.report.pii.audited_non_names_stale, ['c9999: record not found', 'a9403: учтите']);
+  assert.deepEqual(r.report.pii.audited_non_names_conflicts, ['a9404: секретнов (private name)', 'a9403: учтите (also part of a removed name)']);
+});
+
+test('an audit never keeps a private pair, a name removed in the same record, a nickname or initials with a surname', () => {
+  const entry = (no: string) => ({ id: `c${no}`, words: ['Тестландия'] });
+  const r = run(
+    [
+      answer('9501', 'Это сад, где работает Зорг Выдумщина.'),
+      answer('9502', 'Выдумщина, поливайте.'),
+      answer('9503', 'Это сад, где работает Зорг Тестландия. Тестландия, поливайте.'),
+      answer('9504', 'Тестландия_1985, поливайте.'),
+      answer('9505', 'Это регион. Так делает И.П. Тестландия у себя.'),
+    ],
+    { privatePairs: ['зорг выдумщина'] },
+    [{ id: 'c9502', words: ['Выдумщина'] }, entry('9503'), entry('9504'), entry('9505')],
+  );
+  for (const no of ['9502', '9503', '9504', '9505']) assert.doesNotMatch(r.docs.find((d) => d.legacy_no === no)!.text_clean, /Выдумщина|Тестландия/, no);
+  assert.ok(r.report.pii.audited_non_names_conflicts.includes('a9502: выдумщина (private name)'));
+  assert.equal(r.report.pii.oracle.occurrences_still_present, 0);
 });
 
 test('a one-word entry in publicPersons stops the run', () => {

@@ -442,11 +442,23 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // ---- personal-data rules (Phase A2) ------------------------------------------------------------------------
   const protectForPii = new Set<string>(protectWords);
   for (const h of config.anonymize.ownHandles) for (const w of h.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 3) protectForPii.add(w);
-  const notNames = new Map<string, Set<string>>();
+  // audited non-names, found by the record's stable id (row numbers can move between exports). A word of one of the
+  // owner's private names or pairs can never be audited away.
+  const lowerE = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
+  const pairWords = new Set((piiRules.privatePairs ?? []).flatMap((p) => lowerE(p).split(/[^\p{L}]+/u)).filter((w) => w.length >= 2));
+  const isPrivateWord = (w: string) => pairWords.has(w) || piiRules.privateNames.some((p) => w.startsWith(lowerE(p.stem)));
+  const notNames = new Map<string, Set<string>>(); // record key as the name rules use it
+  const auditStale: string[] = []; // entries whose record or word is gone: review them
+  const auditConflicts: string[] = []; // words that are (part of) a name here: removed all the same
   for (const e of config.pii.notNames) {
-    const key = e.type[0] + e.no;
+    const d = docs.find((x) => x.source_doc_id === e.id);
+    if (!d) { auditStale.push(`${e.id}: record not found`); continue; }
+    const key = d.doc_type[0] + d.legacy_no;
     const set = notNames.get(key) ?? new Set<string>();
-    e.words.forEach((w) => set.add(w.toLowerCase().replace(/ё/g, 'е')));
+    for (const w of e.words.map(lowerE)) {
+      if (isPrivateWord(w)) auditConflicts.push(`${key}: ${w} (private name)`);
+      else set.add(w);
+    }
     notNames.set(key, set);
   }
   const pii = buildPii({
@@ -466,6 +478,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
       if (v) d[f] = pii.scrub(v, f, rec, piiLog, recToks, keepNames);
     }
     d.terms = d.terms.map((t) => pii.scrub(t, 'terms', rec, piiLog, recToks, keepNames));
+    auditConflicts.push(...[...(notNames.get(rec) ?? [])].filter((w) => recToks.has(w)).map((w) => `${rec}: ${w} (also part of a removed name)`));
     // the same name elsewhere in the SAME record (other field, other case, inflected) goes too
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
@@ -505,7 +518,6 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   const privateStems = piiRules.privateNames.map((p) => p.stem.toLowerCase().replace(/ё/g, 'е'));
   const excusable = (t: string) => !ownerTokens.has(t) && !privateStems.some((s) => t.startsWith(s));
   let oracleRemaining = 0;
-  const auditedMissing: string[] = []; // entries of the audited non-names that no longer match anything
   const oracleList: { record: string; token: string }[] = []; // LOCAL report only
   const oracleDocs = new Set<string>();
   for (const d of docs) {
@@ -698,11 +710,12 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   for (const [key, set] of notNames) {
     const own = docs.filter((d) => d.doc_type[0] + d.legacy_no === key).flatMap((d) => [d.question, d.text_clean, d.key_facts, d.context, ...d.terms]);
     const present = new Set([...own.join(' ').matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m[0].toLowerCase().replace(/ё/g, 'е')));
-    auditedMissing.push(...[...set].filter((w) => !present.has(w)).map((w) => `${key}: ${w}`));
+    auditStale.push(...[...set].filter((w) => !present.has(w)).map((w) => `${key}: ${w}`));
   }
 
   (report as any).pii = {
-    audited_non_names_missing: auditedMissing, // a listed word that is not in its record: review the entry
+    audited_non_names_stale: auditStale, // record or word no longer found: review the entry
+    audited_non_names_conflicts: auditConflicts, // listed words that are (part of) a name: removed anyway
     shielded_findings: new Set(piiLog.shielded.map((k) => k.record + '|' + k.token.toLowerCase())).size, // pii-shielded.csv (local)
     kept_rare_sentence_openers: new Set(piiLog.keptOpeners.map((k) => k.record + '|' + k.token.toLowerCase())).size,
     redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,

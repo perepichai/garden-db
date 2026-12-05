@@ -60,4 +60,4 @@ export const givenNames = [
 ];
 
 // Abbreviations written like initials but NOT persons ("М. В." = магалебская вишня). Letters only, lower case.
-export const knownInitials = ['мв'];
+export const knownInitials = ['мв', 'av']; // 'av': the channel author's initials in Latin letters

@@ -222,9 +222,12 @@ export function buildPii(o: PiiOptions) {
     if (audited) {
       for (let k = spans.length - 1; k >= 0; k--) {
         const sp = spans[k];
-        if (!SHIELDABLE.includes(sp.kind) || privatePairs.some((p) => norm(sp.token).includes(p))) continue;
-        const long = [...sp.token.matchAll(/\p{L}{2,}/gu)].map((m) => norm(m[0]));
-        if (long.length && long.every((w) => audited.has(w))) spans.splice(k, 1);
+        // nicknames (digits, underscores) are never audited away; initials only when they are the public ones
+        if (!SHIELDABLE.includes(sp.kind) || sp.kind === 'nickname' || privatePairs.some((p) => norm(sp.token).includes(p))) continue;
+        const runs = [...sp.token.matchAll(/\p{L}+/gu)].map((m) => norm(m[0]));
+        const long = runs.filter((w) => w.length >= 2);
+        const letters = runs.filter((w) => w.length === 1).join('');
+        if (long.length && long.every((w) => audited.has(w)) && (!letters || pubInitials.has(letters))) spans.splice(k, 1);
       }
     }
     // protected phrases are not names. A person may be called like a variety, so see `unshield` for how much a hit
@@ -273,7 +276,9 @@ export function buildPii(o: PiiOptions) {
     const all = o.protectedRanges?.(text) ?? [];
     const shielded = kind === 'propagated' ? phrases(all) : all;
     // test every hyphen-separated part of a word on its own ("<имя>-слово" must not hide the name)
-    const audited = o.notNames?.get(record);
+    // an audit spares a word from other records' names only: within the record, a word that is also part of a removed
+    // finding there contradicts its entry and goes
+    const audited = kind === 'propagated' ? undefined : o.notNames?.get(record);
     return text.replace(WORD, (w: string, at: number) => {
       let offset = at;
       return w.split('-').map((part) => {
