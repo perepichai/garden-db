@@ -9,7 +9,7 @@ import { buildRequest } from '../supabase/functions/ask/generate.ts';
 import { callModel } from '../supabase/functions/ask/providers.ts';
 import { buildContext, type ContextDoc, type Retrieval } from '../supabase/functions/ask/retrieval.ts';
 
-const provider = aiConfig.ask.providers.find((p) => p.id === process.argv[2]);
+const provider = aiConfig.ask.models.find((p) => p.id === process.argv[2]);
 if (!provider) throw new Error('usage: llm-probe.ts <gemini|groq>');
 const key = process.env[provider.id === 'gemini' ? 'GEMINI_API_KEY' : 'GROQ_API_KEY'];
 if (!key) throw new Error(`the ${provider.id} key is missing in .env`);

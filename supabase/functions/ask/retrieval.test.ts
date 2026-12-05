@@ -91,13 +91,16 @@ test('context: search rank order, neighbours last, identical texts once with bot
 const ok = (b: unknown): Response => new Response(JSON.stringify(b));
 const vector = Array(aiConfig.embedding.dimensions).fill(0.5);
 
-const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; gemini?: number; synonyms?: () => Response } = {}) => {
+const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; gemini?: number; synonyms?: () => Response; model?: () => Promise<Response>; groqKey?: string } = {}) => {
+  const urls: string[] = [];
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const logs: Record<string, unknown>[] = [];
   let gemini = 0;
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const u = String(url);
+    urls.push(u);
     if (u.includes(':generateContent')) {
+      if (o.model) return o.model();
       const reply = { claims: [{ id: 'c1', text: 'Коротке твердження.', source_ids: [1], qualifier: null }], blocks: [{ view: 'answer', props: { claim_ids: ['c1'], emphasis: null } }] };
       return ok({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 } });
     }
@@ -124,7 +127,7 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
     }
   }) as typeof fetch;
   const handler = createHandler({
-    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'k', hmacSecret: 's', geminiKey: 'g', groqKey: '', extraOrigins: [] },
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'k', hmacSecret: 's', geminiKey: 'g', groqKey: o.groqKey ?? '', extraOrigins: [] },
     fetch: fakeFetch,
     log: (e) => logs.push(e),
   });
@@ -134,8 +137,26 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
     return askResponseSchema.parse(await res.json());
   };
   const call = (name: string) => calls.find((c) => c.name === name);
-  return { ask, call, calls, logs, gemini: () => gemini };
+  return { ask, call, calls, logs, urls, gemini: () => gemini };
 };
+
+test('Gemini only: when it fails the answer is ai_unavailable and Groq is never called, even with its key set', async () => {
+  assert.deepEqual(aiConfig.ask.providers, ['gemini']);
+  for (const [model, code] of [
+    [async () => new Response('x', { status: 429 }), 'gemini:rate:429'],
+    [async () => new Response('x', { status: 500 }), 'gemini:http:500'],
+    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
+  ] as const) {
+    const t = setup({ model, groqKey: 'made-up' });
+    const r = await t.ask();
+    assert.equal(r.status, 'ai_unavailable');
+    assert.deepEqual([r.claims, r.blocks, r.sources], [[], [], []]);
+    assert.deepEqual(t.logs.at(-1)!.attempts, [code]);
+    assert.equal(t.urls.filter((u) => u.includes(':generateContent')).length, 1);
+    assert.ok(!t.urls.some((u) => u.includes('groq')));
+    assert.equal(t.call('ask_log_add')!.args.p_provider, 'none');
+  }
+});
 
 test('retrieval: quota first, then the ask budget, a server-built search, context; the answer cites what was given', async () => {
   const t = setup();

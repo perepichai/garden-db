@@ -1,5 +1,5 @@
 // Edge Function `ask` («Запитати AI», CLAUDE.md «Agentic UI v1»): gate, daily quota, retrieval, one model call
-// (Gemini -> Groq), server-side validation, ai_log.
+// (providers: ai.config.ts), server-side validation, ai_log.
 //
 // Request:  POST { question }                      (<= 4 KB, question 1..500 characters)
 // Response: AskResponse (shared ui-catalog schema) with status ok | not_found | user_limit_reached |
