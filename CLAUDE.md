@@ -163,8 +163,9 @@ AskResponse = {
   claims: { id: string; text: string; source_ids: number[]; qualifier?: string }[];
   blocks: Block[];          // 1..config.maxBlocks (start: 3); order chosen by the model
   sources: SourceRef[];     // built by the SERVER from the DB, never by the model
-  clarifications?: { dispute_id: number; status: 'resolved' | 'conditional'; text: string; source_ids: number[] }[];
-                            // SERVER only: settled disputes touching the answer («Уточнено автором» / «Залежить від умов»)
+  clarifications?: { dispute_id: number; status: 'resolved' | 'conditional'; caption?: string; text: string; source_ids: number[] }[];
+                            // SERVER only: settled disputes touching the answer («Уточнено автором» / «Залежить від умов»,
+                            // replaced by `caption` when the owner's review gives the dispute its own)
   quota: { user_remaining: number; user_limit: number; global_exhausted: boolean; resets_at: string };
 };
 SourceRef = { id: number; source_name: string; doc_type: string; url: string /* https, with timestamp */;

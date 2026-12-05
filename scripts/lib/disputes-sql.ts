@@ -17,16 +17,16 @@ export const disputesSql = (sourceId: string, disputes: readonly PreparedDispute
   const rows = disputes.map(
     (d) =>
       `(${str(d.topic)}, ${str(d.crop)}, ${json(d.versions.map((v) => ({ ...v, source_id: sourceId, handbook_section: d.section })))}, ` +
-      `${str(d.status)}, ${str(d.resolution)}, ${str(d.publication)}, ${str(d.review_reason)})`,
+      `${str(d.status)}, ${str(d.resolution)}, ${str(d.caption)}, ${str(d.publication)}, ${str(d.review_reason)})`,
   );
-  const upsert = `insert into public.disputes as t (topic, crop, versions, status, resolution, publication_status, review_reason) values
+  const upsert = `insert into public.disputes as t (topic, crop, versions, status, resolution, caption, publication_status, review_reason) values
 ${rows.join(',\n')}
 on conflict (topic, coalesce(crop, '')) do update set
-  versions = excluded.versions, status = excluded.status, resolution = excluded.resolution, review_reason = excluded.review_reason,
+  versions = excluded.versions, status = excluded.status, resolution = excluded.resolution, caption = excluded.caption, review_reason = excluded.review_reason,
   publication_status = case
     when excluded.publication_status = 'dropped' then 'dropped'
     when t.publication_status = 'published' and t.versions = excluded.versions and t.status = excluded.status
-         and t.resolution is not distinct from excluded.resolution then 'published'
+         and t.resolution is not distinct from excluded.resolution and t.caption is not distinct from excluded.caption then 'published'
     else 'draft' end;`;
 
   const linked = disputes.map((d) => {

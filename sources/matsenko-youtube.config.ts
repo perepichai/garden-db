@@ -175,6 +175,7 @@ export default {
       { type: 'answer', no: '153', why: 'sign-off with a name', pattern: "(с уважением[,\\s]+(?:[\\p{Ll}ё]+\\s+){0,3})\\p{Lu}[\\p{L}'’-]+", replacement: '$1[користувач]' },
       { type: 'answer', no: '121', why: '«уважаемый <имя>»', pattern: "(уважаем(?:ый|ая))\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
       { type: 'transcript', no: '222', why: '«коллега <имя>» in the editor notes', pattern: "(коллега)\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
+      { type: 'answer', no: '280', why: 'owner: the summary line keeps only what the answer says', pattern: 'не продаётся питомником;\\s*|\\s*\\(UPOV\\)', replacement: '' },
       { type: 'answer', no: '640', why: 'owner: editorial inference in the summary line, not said in the answer', pattern: '\\s*\\(т\\.е\\. сроки цветения[^)]*\\)', replacement: '' },
       { type: 'answer', no: '598', why: 'owner: name-like phrase in the summary line', pattern: 'Королева\\s+\\p{Lu}\\p{Ll}+', replacement: '[назва]' },
     ] as { type: string; no: string; why: string; pattern: string; replacement: string }[],

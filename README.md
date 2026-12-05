@@ -382,7 +382,8 @@ must match a transcript fragment of a referenced video for it to be linked; answ
    have a visible, citable linked record (settled ones: also a record carrying the resolution). Owner's OK required.
 
 In answers an open dispute may appear as the `disputes` block. A resolved or conditional one is never shown as an open
-conflict: `ask` adds a server-written clarification («Уточнено автором» / «Залежить від умов») with its records.
+conflict: `ask` adds a server-written clarification («Уточнено автором» / «Залежить від умов», or the dispute's own
+`caption` from the review file) with its records.
 Migration `20261204160000`.
 
 ## UI block catalog (shared by `ask` and the web app)

@@ -1,6 +1,7 @@
 -- The owner's review of the contradictions (CLAUDE.md Stage 1.4):
 --   * status: open | resolved (clarified) | conditional (depends on conditions); a settled one carries a public line;
 --   * publication: draft | published | dropped (kept with the reason, so a re-import does not recreate it as new);
+--   * a settled dispute may replace the default caption of its line (e.g. «Змінювалося з часом:»);
 --   * a link can be marked as the record that carries the resolution.
 
 alter table public.disputes drop constraint disputes_status_check;
@@ -10,12 +11,14 @@ alter table public.disputes add constraint disputes_publication_status_check
   check (publication_status in ('draft', 'published', 'dropped'));
 alter table public.disputes
   add column resolution    text check (resolution is null or length(resolution) <= 400),
+  add column caption       text check (caption is null or length(caption) <= 40),
   add column review_reason text;
 alter table public.disputes add constraint disputes_settled_needs_line
   check (publication_status <> 'published' or status = 'open' or resolution is not null);
 comment on column public.disputes.resolution is 'Public line of a resolved / conditional dispute.';
+comment on column public.disputes.caption is 'Optional caption of the public line; null = the default for the status.';
 comment on column public.disputes.review_reason is 'Owner review note (internal, never granted to anon).';
-grant select (resolution) on public.disputes to anon, authenticated;
+grant select (resolution, caption) on public.disputes to anon, authenticated;
 
 alter table public.dispute_documents add column is_resolution boolean not null default false;
 
@@ -58,7 +61,7 @@ begin
       group by n.id
     ),
     disputed as (
-      select x.id, x.topic, x.crop, x.status, x.versions, x.resolution
+      select x.id, x.topic, x.crop, x.status, x.versions, x.resolution, x.caption
       from public.disputes x
       where private.dispute_visible(x.id)
         and exists (select 1 from public.dispute_documents dd join hit h on h.id = dd.document_id where dd.dispute_id = x.id)
@@ -87,7 +90,7 @@ begin
       'disputes', coalesce((
         select jsonb_agg(jsonb_build_object(
                  'id', x.id, 'topic', x.topic, 'crop', x.crop, 'status', x.status, 'versions', x.versions,
-                 'resolution', x.resolution,
+                 'resolution', x.resolution, 'caption', x.caption,
                  'document_ids', (select jsonb_agg(dd.document_id order by dd.document_id) from public.dispute_documents dd
                                    where dd.dispute_id = x.id and private.doc_visible(dd.document_id)),
                  'resolution_documents', coalesce((select jsonb_agg(r.doc order by r.id)

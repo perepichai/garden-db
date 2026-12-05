@@ -11,6 +11,8 @@ export interface ReviewEntry {
   fragments?: string[];
   /** The public line of a resolved / conditional dispute, and the records that carry it. */
   resolution?: string;
+  /** Replaces the default caption of that line («Уточнено автором:» / «Залежить від умов:»), at most 40 characters. */
+  caption?: string;
   resolution_records?: { answers?: string[]; fragments?: string[] };
   /** Replaces the versions text taken from the source material. */
   version_override?: string;
@@ -34,6 +36,7 @@ export interface PreparedDispute extends FoundDispute {
   approved: boolean;
   review_reason: string | null;
   resolution: string | null;
+  caption: string | null;
   fragment_ids: string[]; // source_doc_id of the linked transcript fragments
   resolution_answer_nos: string[];
   resolution_fragment_ids: string[];
@@ -85,6 +88,7 @@ export const reviewDisputes = (
     if (!entry) problems.push(`not reviewed: "${d.topic}"`);
     if (settled && !entry!.resolution) problems.push(`${status} without a resolution line: "${d.topic}"`);
     if (settled && resolutionFragments.length + resolutionAnswers.length === 0) problems.push(`resolution without records: "${d.topic}"`);
+    if (entry?.caption && (!settled || entry.caption.length > 40)) problems.push(`caption must belong to a settled dispute and fit 40 characters: "${d.topic}"`);
     for (const id of resolutionFragments) {
       if (!records.some((r) => r.source_doc_id === id && !r.is_hidden)) problems.push(`"${d.topic}": resolution fragment ${id} not found`);
     }
@@ -102,6 +106,7 @@ export const reviewDisputes = (
       approved,
       review_reason: entry?.reason || null,
       resolution: settled ? (entry!.resolution ?? null) : null,
+      caption: settled ? (entry!.caption ?? null) : null,
       fragment_ids,
       resolution_answer_nos: resolutionAnswers,
       resolution_fragment_ids: resolutionFragments,

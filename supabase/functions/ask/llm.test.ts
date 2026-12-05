@@ -335,6 +335,10 @@ test('settled disputes: not an open conflict; the server adds the resolution lin
   // without the carrying records: the cited linked record
   const bare = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, resolution_documents: [] }] });
   assert.deepEqual(finish([claim('c1', [1])], [answerBlock('c1')], bare).answer.clarifications![0]!.source_ids, [11]);
+  const own = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, caption: 'Змінювалося з часом:' }] });
+  const captioned = finish([claim('c1', [1])], [answerBlock('c1')], own).answer;
+  assert.equal(captioned.clarifications![0]!.caption, 'Змінювалося з часом:');
+  assert.ok(askResponseSchema.safeParse({ ...captioned, quota: { user_remaining: 1, user_limit: 2, global_exhausted: false, resets_at: '2026-12-06T00:00:00Z' } }).success);
   const m = userMessage('q', '', [], [dispute], new Map([[11, 1]]));
   assert.match(m, /<dispute id="6" status="resolved" sources="1">/);
   assert.match(m, /resolution: Уточнена/);

@@ -249,7 +249,8 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
       const line = plainText(d.resolution!).slice(0, c.maxClaimChars);
       if (list.length === 0 || !line) return [];
       for (const ref of list) sources.set(ref.id, ref);
-      return [{ dispute_id: d.id, status: d.status as Clarification['status'], text: line, source_ids: list.map((x) => x.id) }];
+      const caption = plainText(d.caption ?? '').slice(0, c.maxLabelChars).trim();
+      return [{ dispute_id: d.id, status: d.status as Clarification['status'], ...(caption ? { caption } : {}), text: line, source_ids: list.map((x) => x.id) }];
     });
 
   // at most maxSources sources in one response: later claims lose the extra ones (and drop when none is left)

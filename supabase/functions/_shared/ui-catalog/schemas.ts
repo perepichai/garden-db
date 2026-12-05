@@ -211,11 +211,13 @@ const AI_ANSWERED: readonly AskStatus[] = ['ok', 'not_found'];
 
 /**
  * A SETTLED dispute touching the answer: the owner-reviewed line and the records carrying it. Written by the server
- * from the database, never by the model; shown as «Уточнено автором» / «Залежить від умов», not as an open conflict.
+ * from the database, never by the model; shown as «Уточнено автором» / «Залежить від умов» (or the dispute's own
+ * caption), not as an open conflict.
  */
 export const clarificationSchema = z.object({
   dispute_id: z.number().int().positive(),
   status: z.enum(['resolved', 'conditional']),
+  caption: text(c.maxLabelChars).optional(), // replaces the default caption of the status
   text: text(c.maxClaimChars),
   source_ids: z.array(z.number().int().positive()).min(1).max(c.maxSourcesPerClaim),
 });
