@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'csv-parse/sync';
+import { isShielded, overlaps, type Range } from './protect.ts';
 
 export type Row = Record<string, string>;
 
@@ -144,9 +145,12 @@ export interface NameScrub { text: string; opening: boolean; mid: number }
  * Removes the asker's NAME from reply text (the author often opens with «Имя Фамилия!»):
  *  - an opening phrase of 1-3 words made only of the asker's name parts is dropped with its punctuation;
  *  - other capitalized words that start with one of those name parts become `replacement`.
- * Words listed in `protect` (variety/rootstock/term names) are never touched.
+ * Words listed in `protect` (variety/rootstock/term names) and the protected phrases are never touched.
  */
-export function scrubAskerName(text: string, tokens: string[], protect: ReadonlySet<string>, replacement: string): NameScrub {
+export function scrubAskerName(
+  text: string, tokens: string[], protect: ReadonlySet<string>, replacement: string,
+  protectedRanges: (text: string) => Range[] = () => [],
+): NameScrub {
   if (!tokens.length) return { text, opening: false, mid: 0 };
   const stems = tokens.map((t) => t.slice(0, Math.max(4, t.length - 1)));
   const isName = (w: string) => {
@@ -156,9 +160,13 @@ export function scrubAskerName(text: string, tokens: string[], protect: Readonly
   let out = text;
   let opening = false;
   const m = out.match(/^\s*([\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2})\s*[!?.,:;—–-]+\s*/u);
-  if (m && m[1].split(/\s+/).every(isName)) { out = out.slice(m[0].length); opening = true; }
+  if (m && m[1].split(/\s+/).every(isName) && !isShielded(protectedRanges(out), out, m[0].indexOf(m[1]), m[1].length)) {
+    out = out.slice(m[0].length); opening = true;
+  }
   let mid = 0;
-  out = out.replace(/\p{L}[\p{L}'’-]*/gu, (w) => (/^\p{Lu}/u.test(w) && isName(w) ? (mid++, replacement) : w));
+  const shielded = protectedRanges(out);
+  out = out.replace(/\p{L}[\p{L}'’-]*/gu, (w: string, at: number) =>
+    (/^\p{Lu}/u.test(w) && isName(w) && !overlaps(shielded, at, at + w.length) ? (mid++, replacement) : w));
   return { text: out, opening, mid };
 }
 

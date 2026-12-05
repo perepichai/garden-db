@@ -1,6 +1,7 @@
 // Rule-based removal of personal data from scrubbed text (Phase A2). Used by the import adapter, so every re-import
 // keeps the redactions. Owner rules (Phase A1 review):
-//   a) public persons (channel author, cited public experts) + all vocabulary are NEVER redacted;
+//   a) public persons (channel author, cited public experts) + all vocabulary are NEVER redacted: protected phrases
+//      (./protect.ts) are cut out of every name finding; contacts, handles and the owner's private names are not;
 //   b) auto-redact: capitalized name PAIRS not in the allowlist/vocab; single capitalized words in ADDRESS position
 //      (text/sentence start, text end, or followed by "!" / ",") not in the allowlist/vocab; initials next to a
 //      redacted name or with an unknown surname; strong phone numbers; e-mails; foreign @handles; profile links;
@@ -11,12 +12,15 @@
 //      redacted pairs that recur across records and may be public experts).
 // No personal name is ever written by this module into a committed file: rules come from data/<id>/pii-rules.json.
 
+import { outside, overlaps, type Range } from './protect.ts';
+
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 // a hyphen belongs to a word only BETWEEN letters ("Иванов-Петров"), never trailing ("Иван-", "Иван--")
 const WORD = /\p{L}[\p{L}'’]*(?:-\p{L}[\p{L}'’]*)*/gu;
 
 export interface PiiRules {
   publicTokens: string[];
+  publicPersons?: string[]; // full names of public persons, in every script they appear in
   publicPairs?: string[]; // exact pairs to keep ("сен сей")
   publicInitials?: string[]; // letters only, lower case ("ав")
   privatePairs?: string[]; // pairs the owner confirmed as private (redacted; not flagged as "public expert?")
@@ -34,6 +38,7 @@ export interface PiiOptions {
   rules: PiiRules;
   namePlaceholder: string;
   contactPlaceholder: string;
+  protectedRanges?: (text: string) => Range[]; // vocabulary phrases and public persons
 }
 export interface Leftover { record: string; field: string; kind: string; token: string; context: string; reason: string }
 export interface PiiLog {
@@ -46,6 +51,7 @@ export interface PiiLog {
 export const newPiiLog = (): PiiLog => ({ redacted: {}, redactedTokens: new Set(), leftovers: [], keptOpeners: [], pairRecords: new Map() });
 
 interface Span { s: number; e: number; rep: string; kind: string; token: string }
+const SHIELDABLE = ['name_pair', 'name_single_address', 'name_single_start', 'nickname', 'initials'];
 
 export function buildPii(o: PiiOptions) {
   const lowerFreq = new Map<string, number>();
@@ -166,6 +172,19 @@ export function buildPii(o: PiiOptions) {
       for (let k = spans.length - 1; k >= 0; k--) if (NAME_KINDS.includes(spans[k].kind)) spans.splice(k, 1);
       if (before !== spans.length) log.redacted['kept_by_recommended_seller_rule'] = (log.redacted['kept_by_recommended_seller_rule'] ?? 0) + (before - spans.length);
     }
+    // protected phrases are not names: only what lies outside them is still replaced. Not for contacts, handles, the
+    // owner's private names, or a given name used as a form of address (a person may be called like a variety).
+    const shielded = o.protectedRanges?.(text) ?? [];
+    if (shielded.length) {
+      const next = spans.flatMap((sp): Span[] => {
+        if (!SHIELDABLE.includes(sp.kind) || !overlaps(shielded, sp.s, sp.e)) return [sp];
+        if (sp.kind === 'name_single_address' && isGivenName(norm(sp.token))) return [sp];
+        return outside(shielded, text, sp.s, sp.e).map(([s, e]) => ({ ...sp, s, e, token: text.slice(s, e) }))
+          .filter((part) => !isKnownNonPrivate(norm(part.token)));
+      });
+      spans.length = 0;
+      spans.push(...next);
+    }
     if (!spans.length) return text;
 
     // resolve overlaps (longer first), then apply from the end
@@ -195,16 +214,21 @@ export function buildPii(o: PiiOptions) {
   function propagate(text: string, toks: ReadonlySet<string>, log: PiiLog, kind = 'propagated'): string {
     if (!text || !toks.size) return text;
     const list = [...toks];
+    const shielded = o.protectedRanges?.(text) ?? [];
     // test every hyphen-separated part of a word on its own ("<имя>-слово" must not hide the name)
-    return text.replace(WORD, (w) =>
-      w.split('-').map((part) => {
+    return text.replace(WORD, (w: string, at: number) => {
+      let offset = at;
+      return w.split('-').map((part) => {
+        const start = offset;
+        offset += part.length + 1;
         const n = norm(part);
-        if (n.length < 4) return part;
+        if (n.length < 4 || (!privateHit(n) && overlaps(shielded, start, start + part.length))) return part;
         const hit = list.some((t) => n === t || (n.startsWith(t) && n.length - t.length <= 3));
         if (!hit) return part;
         log.redacted[kind] = (log.redacted[kind] ?? 0) + 1;
         return o.namePlaceholder;
-      }).join('-'));
+      }).join('-');
+    });
   }
   return { scrub, propagate, isKnownNonPrivate, isPublicToken };
 }
