@@ -163,12 +163,13 @@ entity + topic queries) with 125 graded records. It stores only the query text, 
 of the search results. Queries with fewer than 3 graded records are marked `small` (coarse metrics).
 
 ```
-npm run eval                                   # run against the live DB (cached query vectors, no Gemini quota)
+npm run eval                                   # live DB through the linked Supabase CLI; cached query vectors
 npm run eval -- --compare eval/baseline-2026-12-04.json
 npm run eval -- --save --label "<what changed>"   # writes eval/baseline-<date>.json (ranked ids + metrics)
 ```
 
-The script calls the public `search_documents` RPC exactly like the site does, twice: with the query vector
+The script calls `search_documents` through the linked Supabase CLI (`npx supabase login` + `link`, no database key on
+the laptop) with the arguments the `search` gate builds, not through the gate, twice: with the query vector
 (production) and text-only (FTS + trigram, the fallback when the embedding quota is exhausted). Query vectors are cached in
 `data/<source>/prepared/query-vectors-cache.json` (gitignored); only query texts missing from the cache are embedded
 (1 Gemini request each; `--cache-only` forbids that). Metrics: nDCG@5 (gain 2^grade-1), `rel@3` / `rel@5` (graded
