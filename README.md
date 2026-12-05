@@ -364,7 +364,7 @@ one model call and the server-side validation of its reply. The site still uses 
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota), `20261204140000` (retrieval) and `20261204150000` (ai_log) are applied; `20261204160000` (dispute review) is not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) and `20261204160000` (dispute review) are applied. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ## Contradictions (disputes)
 
@@ -390,7 +390,7 @@ conflict: `ask` adds a server-written clarification («Уточнено авто
 `caption` from the review file) with the records carrying the resolution. If ANY of those records is hidden, the
 dispute is invisible to anon (line included) and `ask` shows no clarification. Anon reads only
 `dispute_documents(dispute_id, document_id)`; `is_resolution` is internal.
-Migration `20261204160000`. The SQL rules above are tested on all migrations in an in-memory Postgres
+Migration `20261204160000` (applied 2026-12-05). The SQL rules above are tested on all migrations in an in-memory Postgres
 (`supabase/tests/disputes-db.test.ts`, PGlite, part of `npm run test:functions`).
 
 ## UI block catalog (shared by `ask` and the web app)
@@ -514,9 +514,18 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   vocative single words, sentence openers that are given names or surname-like, initials, nicknames in address position,
   phone numbers of 9+ digits, e-mails, profile links and foreign @handles are replaced by «[користувач]» / «[контакти]»;
   a name found in a record is removed from the rest of that record, and surnames found in pairs are removed everywhere.
-  Never redacted: the channel author and cited public experts, varieties/rootstocks/products, places and brands, and the
+  Never redacted: protected phrases (`scripts/lib/protect.ts`: every vocabulary spelling, the source's list of variety /
+  rootstock / product names in `sources/vocab/<id>.protected.ts`, and from the local rules `publicPersons` (full names)
+  and `publicSurnames`; whole words, Cyrillic ones with case endings), the channel author, places and
+  brands, and the
   records named in the explicit config rule `recommendedSellers` (sellers the author recommends publicly; their
-  contacts are still redacted). The lists of public and private names are in the LOCAL file
+  contacts are still redacted). Contacts, handles and the owner's private
+  names and pairs are replaced even inside a protected phrase. A single protected word does not shelter a person: a
+  pair with an unknown word, initials, nicknames, the asker's name and a form of address are still replaced unless a
+  longer phrase, a cue («сорт», «подвой», «препарат») or a list of such names says otherwise (for the asker's name only
+  a longer phrase counts; a word before a comma in running text is not a form of address). What the word rules and the
+  propagation suppressed is listed in the local `prepared/pii-shielded.csv`. Some places and
+  ordinary words are still over-replaced (open [data-quality] issue). The lists of public and private names are in the LOCAL file
   `data/<source_id>/pii-rules.json` (never committed: **back it up together with `data/`**). An independent scanner
   (`npm run` → `node scripts/pii-scan.ts <id> --rules`) and an oracle (every removed surname must be absent from every
   text column; the owner may add the reviewer's own list to `data/<id>/pii-oracle.txt`) verify the result.

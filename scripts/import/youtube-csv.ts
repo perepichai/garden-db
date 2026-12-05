@@ -10,6 +10,7 @@ import {
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
 import { givenNames, knownInitials, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
 import { buildPii, newPiiLog, type PiiRules } from '../lib/pii.ts';
+import { buildProtector, givenNameTest, isShielded, overlaps, personAmong } from '../lib/protect.ts';
 
 type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
 
@@ -201,6 +202,21 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   for (const s of [...synonymsSeed, ...extraSynonyms]) {
     for (const v of [s.canonical, ...s.variants]) for (const w of v.toLowerCase().split(/[^\p{L}]+/u)) if (w.length >= 3) protectWords.add(w.replace(/ё/g, 'е'));
   }
+  // personal-data rules of the owner (LOCAL file: lists of public and private names)
+  const rulesPath = join(dataDir, 'pii-rules.json');
+  const piiRules: PiiRules = existsSync(rulesPath) ? JSON.parse(readFileSync(rulesPath, 'utf8')) : { publicTokens: [], privateNames: [] };
+  // never names: every vocabulary spelling, the source's list of variety / product names, public persons by FULL name,
+  // surnames listed as public on their own (single publicTokens are not protected here: they may be given names)
+  for (const p of piiRules.publicPersons ?? []) {
+    if ((p.match(/\p{L}+/gu)?.length ?? 0) < 2) throw new Error(`pii-rules.json: publicPersons needs full names; a single word belongs to publicSurnames (entry ${(piiRules.publicPersons ?? []).indexOf(p) + 1})`);
+  }
+  const protectedRanges = buildProtector([
+    ...[...synonymsSeed, ...extraSynonyms].flatMap((s) => [s.canonical, ...s.variants]),
+    ...config.pii.protectedNames,
+    ...(piiRules.publicPersons ?? []),
+    ...(piiRules.publicSurnames ?? []),
+  ]);
+  const isGivenName = givenNameTest(givenNames);
   const nameScrub = { openings: 0, midReplacements: 0, repliesTouched: 0, nameLikeOpenings: 0 };
   const namesReview: { no: string; phrase: string }[] = []; // LOCAL file only (contains real text)
   const GREETINGS = /^(коллега|здравствуйте|добрый|доброго|уважаемый|уважаемая|дякую|спасибо|привет|вітаю|добрий|приветствую|да|нет)/i;
@@ -210,7 +226,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     const askerTokens = handleNameTokens(aRead.dropped[ri]['Автор вопроса'] ?? '');
     let touched = false;
     const anonR = (s: string, countOpening = false) => {
-      const res = scrubAskerName(anon(s), askerTokens, protectWords, config.anonymize.mentionReplacement);
+      const res = scrubAskerName(anon(s), askerTokens, protectWords, config.anonymize.mentionReplacement, protectedRanges);
       if (countOpening && res.opening) nameScrub.openings++;
       nameScrub.midReplacements += res.mid;
       if (res.opening || res.mid) touched = true;
@@ -244,7 +260,13 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     const nl = textOriginal.match(/^\s*(\p{L}[\p{L}'’-]{2,}(?:\s+\p{L}[\p{L}'’-]{2,}){1,2})\s*[!?.,:;]+\s*/u);
     if (nl) {
       const words = nl[1].split(/\s+/);
-      const nameLike = words.every((w) => /^\p{Lu}/u.test(w) || /^[a-z'’-]+$/.test(w)) &&
+      // only an opening made of protected phrases and nothing else is kept for them, unless it reads as a person
+      const at = nl[0].indexOf(nl[1]);
+      const ranges = protectedRanges(textOriginal);
+      const kept = isShielded(ranges, textOriginal, at, nl[1].length) &&
+        !personAmong(ranges.filter(([a, b]) => a >= at && b <= at + nl[1].length), textOriginal, isGivenName);
+      const nameLike = !kept &&
+        words.every((w) => /^\p{Lu}/u.test(w) || /^[a-z'’-]+$/.test(w)) &&
         !words.some((w) => GREETINGS.test(w) || protectWords.has(w.toLowerCase().replace(/ё/g, 'е'))) &&
         !(config.anonymize.keepOpenings as readonly string[]).includes(nl[1]);
       if (nameLike) {
@@ -404,15 +426,13 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     d.speaker = null;
   }
 
-  // ---- personal-data rules (Phase A2): rules from the owner review; lists of public/private names from the LOCAL file ----
-  const rulesPath = join(dataDir, 'pii-rules.json');
-  const piiRules: PiiRules = existsSync(rulesPath) ? JSON.parse(readFileSync(rulesPath, 'utf8')) : { publicTokens: [], privateNames: [] };
+  // ---- personal-data rules (Phase A2) ------------------------------------------------------------------------
   const protectForPii = new Set<string>(protectWords);
   for (const h of config.anonymize.ownHandles) for (const w of h.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 3) protectForPii.add(w);
   const pii = buildPii({
     texts: docs.flatMap((d) => [d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]),
     protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, knownInitials, ownHandles: [...config.anonymize.ownHandles],
-    rules: piiRules, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
+    rules: piiRules, protectedRanges, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
   });
   const piiLog = newPiiLog();
   const sellerRecords = new Set<string>(config.anonymize.recommendedSellers.map((r) => (r.type === 'transcript' ? 't' : 'a') + r.no));
@@ -428,9 +448,9 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     // the same name elsewhere in the SAME record (other field, other case, inflected) goes too
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v && !keepNames) d[f] = pii.propagate(v, recToks, piiLog);
+      if (v && !keepNames) d[f] = pii.propagate(v, recToks, piiLog, rec, f);
     }
-    d.terms = d.terms.map((t) => (keepNames ? t : pii.propagate(t, recToks, piiLog))).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.terms = d.terms.map((t) => (keepNames ? t : pii.propagate(t, recToks, piiLog, rec, 'terms'))).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
@@ -441,9 +461,9 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // explicit rule: recommended sellers stay as written
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v) d[f] = pii.propagate(v, globalNames, piiLog, 'propagated_global');
+      if (v) d[f] = pii.propagate(v, globalNames, piiLog, d.doc_type[0] + d.legacy_no, f, 'propagated_global');
     }
-    d.terms = d.terms.map((t) => pii.propagate(t, globalNames, piiLog, 'propagated_global')).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.terms = d.terms.map((t) => pii.propagate(t, globalNames, piiLog, d.doc_type[0] + d.legacy_no, 'terms', 'propagated_global')).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
@@ -456,16 +476,26 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // oracle: every token the rules removed (plus the owner's own list, if any) must be gone from every output field
   const oraclePath = join(dataDir, 'pii-oracle.txt');
   const oracleTokens = new Set<string>([...piiLog.redactedTokens].filter((t) => t.length >= 4));
+  const ownerTokens = new Set<string>(); // the owner's list and private names: no occurrence is excused
   if (existsSync(oraclePath)) {
-    for (const l of readFileSync(oraclePath, 'utf8').split(/\r?\n/)) if (l.trim().length >= 3) oracleTokens.add(l.trim().toLowerCase().replace(/ё/g, 'е'));
+    for (const l of readFileSync(oraclePath, 'utf8').split(/\r?\n/)) if (l.trim().length >= 3) ownerTokens.add(l.trim().toLowerCase().replace(/ё/g, 'е'));
   }
+  for (const t of ownerTokens) oracleTokens.add(t);
+  const privateStems = piiRules.privateNames.map((p) => p.stem.toLowerCase().replace(/ё/g, 'е'));
+  const excusable = (t: string) => !ownerTokens.has(t) && !privateStems.some((s) => t.startsWith(s));
   let oracleRemaining = 0;
   const oracleList: { record: string; token: string }[] = []; // LOCAL report only
   const oracleDocs = new Set<string>();
   for (const d of docs) {
-    const words = new Set(
-      [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean)
-        .flatMap((s) => (s as string).toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}]+/u)));
+    // a removed word that stands inside a protected phrase there («Руби» in a variety name) is not that name
+    const words = new Set<string>();
+    for (const s of [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]) {
+      const shielded = protectedRanges(s);
+      for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
+        const w = m[0].toLowerCase().replace(/ё/g, 'е');
+        if (!excusable(w) || !overlaps(shielded, m.index, m.index + m[0].length)) words.add(w);
+      }
+    }
     if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // exempt by the explicit sellers rule
     for (const t of oracleTokens) if (words.has(t)) { oracleRemaining++; oracleDocs.add(d.doc_type[0] + d.legacy_no); oracleList.push({ record: d.doc_type[0] + d.legacy_no, token: t }); }
   }
@@ -637,6 +667,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   });
 
   (report as any).pii = {
+    shielded_findings: new Set(piiLog.shielded.map((k) => k.record + '|' + k.token.toLowerCase())).size, // pii-shielded.csv (local)
     kept_rare_sentence_openers: new Set(piiLog.keptOpeners.map((k) => k.record + '|' + k.token.toLowerCase())).size,
     redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,
     oracle: { tokens_checked: oracleTokens.size, occurrences_still_present: oracleRemaining, records: oracleDocs.size, remaining: oracleList },
@@ -644,7 +675,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     recommended_seller_records: [...sellerRecords],
     private_rules_loaded: piiRules.privateNames.length, public_tokens_loaded: piiRules.publicTokens.length,
   };
-  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners, piiTokens: [...piiLog.redactedTokens, ...piiRules.publicTokens, ...piiRules.privateNames.map((p) => p.stem)], piiOracle: [...oracleTokens] };
+  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners, piiShielded: piiLog.shielded, piiTokens: [...piiLog.redactedTokens, ...piiRules.publicTokens, ...piiRules.privateNames.map((p) => p.stem)], piiOracle: [...oracleTokens] };
 }
 
 /** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */

@@ -55,6 +55,8 @@ export const givenNames = [
   'людмила', 'маргарита', 'марина', 'мария', 'марія', 'наталия', 'наталья', 'наталя', 'нина', 'оксана', 'ольга', 'олеся',
   'полина', 'раиса', 'светлана', 'світлана', 'софия', 'софія', 'татьяна', 'тетяна', 'ульяна', 'юлия', 'юлія', 'юстина', 'хлоя',
   'яна', 'ярослава',
+  // also variety names in the data: as a form of address or a lone opener they are people
+  'линда', 'стелла', 'клодия', 'христиана', 'генриетта', 'галя',
 ];
 
 // Abbreviations written like initials but NOT persons ("М. В." = магалебская вишня). Letters only, lower case.
