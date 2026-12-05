@@ -1,7 +1,8 @@
 // Usage: node --env-file=.env scripts/eval.ts [--label <name>] [--save] [--cache-only] [--compare <baseline.json>]
 // Search-quality eval on a FIXED graded set (eval/queries.json: query text + source_doc_id + grade only).
 //   grade 2 = directly answers the query, grade 1 = related / partial (graded from summary lines, independent of ranking).
-// Runs every query through the PUBLIC RPC search_documents (anon publishable key, exactly what the site calls), twice:
+// Runs every query through the RPC search_documents with the service role (SUPABASE_SERVICE_ROLE_KEY in .env) and the
+// same arguments the `search` gate builds, not through the gate (no gate quota, no rate limit), twice:
 //   "vectors" = with the query embedding (production behaviour), "text" = FTS + trigram only (quota-exhausted fallback).
 // Query vectors are cached locally (data/<source>/prepared/query-vectors-cache.json, gitignored), so a re-run spends NO
 // Gemini quota. Only query texts missing from the cache are embedded (1 request each); --cache-only forbids that.
@@ -10,6 +11,9 @@
 // --save writes eval/baseline-<date>.json (ranked source_doc_ids + metrics, still ids only).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { aiConfig } from '../supabase/functions/_shared/ai.config.ts';
+import { normalizeQuery, normalizeVector } from '../supabase/functions/_shared/gate.ts';
+import { createSearch, serviceKeyFrom } from './lib/eval-search.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -20,56 +24,50 @@ const save = flag('--save');
 const compareWith = opt('--compare');
 const label = opt('--label') ?? 'current-ranking';
 
-// Public values only (same as web/src/app/core/config.ts); override for another project via env.
-const SUPABASE_URL = process.env.SUPABASE_URL ?? 'https://njiyvopbfxwjwqzghuxy.supabase.co';
-const PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_axzRAUfBsh5yYeOmEjLiMw_yIQxiq4C';
+const SUPABASE_URL = process.env.SUPABASE_URL ?? 'https://njiyvopbfxwjwqzghuxy.supabase.co'; // public; override for another project
 const CACHE = join(root, 'data', process.env.EVAL_SOURCE ?? 'matsenko-youtube', 'prepared', 'query-vectors-cache.json');
-const MODEL = 'gemini-embedding-001';
-const DIMS = 768;
+const cfg = aiConfig.embedding;
 const TOP = 10; // fetch 10, score the top 5
 
 interface EvalQuery { q: string; group: string; relevant: Record<string, number>; small?: boolean }
 const set: { version: number; queries: EvalQuery[] } = JSON.parse(readFileSync(join(root, 'eval', 'queries.json'), 'utf8'));
+
+const fail = (message: string): never => { console.error(message); process.exit(1); };
+
+// --- database access (checked first: nothing is spent when it is not configured) ---
+let search: ReturnType<typeof createSearch>;
+try {
+  search = createSearch({ url: SUPABASE_URL, key: serviceKeyFrom(process.env), limit: TOP, fetch });
+} catch (e) {
+  search = fail((e as Error).message);
+}
 
 // --- query vectors (cache first; Gemini only for texts that are not cached) ---
 const cache: Record<string, number[]> = existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, 'utf8')) : {};
 const missing = [...new Set(set.queries.map((x) => x.q))].filter((q) => !cache[q]);
 let embedded = 0;
 if (missing.length) {
-  if (cacheOnly) { console.error(`--cache-only: ${missing.length} query vectors are not cached: ${missing.join(' | ')}`); process.exit(1); }
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) { console.error('GEMINI_API_KEY is missing (needed only to embed uncached eval queries)'); process.exit(1); }
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:batchEmbedContents`, {
+  if (cacheOnly) fail(`--cache-only: ${missing.length} query vectors are not cached: ${missing.join(' | ')}`);
+  const key = process.env.GEMINI_API_KEY?.trim() ?? '';
+  if (!/^[\x21-\x7e]+$/.test(key)) fail('GEMINI_API_KEY is missing or malformed (needed only to embed uncached eval queries)');
+  console.log(`embedding ${missing.length} uncached query texts (1 Gemini batch request)`);
+  // only the status is reported: never the key, the request or the provider's message about it
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:batchEmbedContents`, {
     method: 'POST',
     headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
-    body: JSON.stringify({ requests: missing.map((t) => ({ model: `models/${MODEL}`, content: { parts: [{ text: t }] }, taskType: 'RETRIEVAL_QUERY', outputDimensionality: DIMS })) }),
-  });
-  const j = (await r.json()) as { embeddings?: { values: number[] }[]; error?: unknown };
-  if (!r.ok || !j.embeddings) { console.error('Gemini HTTP', r.status, JSON.stringify(j.error).slice(0, 200)); process.exit(1); }
+    body: JSON.stringify({ requests: missing.map((t) => ({ model: `models/${cfg.model}`, content: { parts: [{ text: normalizeQuery(t).display }] }, taskType: cfg.queryTask, outputDimensionality: cfg.dimensions })) }),
+  }).catch(() => fail('Gemini: no answer (network)'));
+  const j = (await r.json().catch(() => null)) as { embeddings?: { values: unknown }[] } | null;
+  if (!r.ok || j?.embeddings?.length !== missing.length) fail(`Gemini: HTTP ${r.status}, no usable embeddings`);
   missing.forEach((q, i) => {
-    const v = j.embeddings![i].values;
-    const n = Math.sqrt(v.reduce((a, x) => a + x * x, 0));
-    cache[q] = v.map((x) => +(x / n).toPrecision(7)); // 768-dim output is not pre-normalized
+    const v = normalizeVector(j!.embeddings![i].values, cfg.dimensions); // 768-dim output is not pre-normalized
+    cache[q] = v ?? fail(`Gemini: unusable vector for ${q}`);
   });
   mkdirSync(join(CACHE, '..'), { recursive: true });
   writeFileSync(CACHE, JSON.stringify(cache));
   embedded = missing.length;
 }
-console.log(`query vectors: ${set.queries.length - missing.length}/${set.queries.length} from the local cache, ${embedded} embedded now (Gemini requests spent: ${embedded})`);
-
-// --- search through the public RPC ---
-const search = async (q: string, vec: number[] | null): Promise<string[]> => {
-  const body: Record<string, unknown> = { query_text: q, result_limit: TOP };
-  if (vec) body.query_embedding = vec;
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/search_documents`, {
-    method: 'POST',
-    headers: { apikey: PUBLISHABLE_KEY, 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const j = (await r.json()) as { source_doc_id: string }[];
-  if (!Array.isArray(j)) throw new Error(`${q}: HTTP ${r.status} ${JSON.stringify(j).slice(0, 160)}`);
-  return j.map((x) => x.source_doc_id);
-};
+console.log(`query vectors: ${set.queries.length - missing.length}/${set.queries.length} from the local cache, ${embedded} embedded now (Gemini query embeddings spent: ${embedded})`);
 
 // --- metrics ---
 const gain = (g: number): number => 2 ** g - 1;
