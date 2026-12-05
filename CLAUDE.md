@@ -87,7 +87,7 @@ File names are in English. Column headers are Russian, exactly as exported from 
 1. documents: id, source_id, source_doc_id, doc_type (answer | transcript | article | note | …), question, text_clean, key_facts, crops[], categories[] (slugs), varieties[], rootstocks[], terms[], language, media_id, url, timestamp_start, timestamp_end, date, speaker_roles[] (roles only: author | nursery_channel | nursery_staff | garden_owner | guest | other | unknown; never a name or a region), content_hash, is_hidden, embedding_model, embedding_version. Different doc types are separate records — do not merge them. **`text_original` is NOT stored in the database** (data minimization): the raw text lives only in the local `data/` files (gitignored, backed up privately); the database holds only the scrubbed `text_clean`; `content_hash` is computed at prepare time from the raw text and is used for change detection only.
 2. Entity normalization and synonyms, Cyrillic/Latin/technical names (seed from source #1): Summit/Саммит/Самміт, Lapins/Лапинс/Лапінс, Sweetheart/Свитхарт/Sweet Heart, Staccato/Стаккато, Folfer/Фолфер, ВСЛ-2/ВСЛ2/VSL-2 (NOT «ВСЛ 2.2»: ВСЛ-2.2 is a separately selected and registered rootstock per the channel's own reply, so it is its own entity, never a spelling of ВСЛ-2), кербовка/кирбовка/кербування, калий/калій/K2O/сульфат калия, etc.
 3. Source #1 known defects: map «Подпитка и удобрения» to fertilizing; remove service notes such as «(не в плейлисте?)».
-4. disputes table (works within and across sources): topic, crop, related document_ids, both/all versions in brief, status (open | resolved). Seed from handbook section 14 of source #1.
+4. disputes table (works within and across sources): topic, crop, related document_ids, both/all versions in brief, status (open | resolved | conditional), publication_status (draft | published | dropped). Seed from handbook section 14 of source #1. The owner's review (decisions, link narrowing, resolution lines) is private source data; the import never publishes, returns a published dispute to draft when its text OR its set of links / resolution carriers changes, and fails if the configured review file is missing. A resolution line is shown (to anon and in `ask`) only while ALL its carrier records are visible and citable (owner decision 2026-12-05); if any is hidden the line is hidden, and a resolved / conditional dispute without a showable, non-blank line is not visible at all. A settled dispute concerns a claim only through its linked records AND its topic (`topic_match` expressions of the review); other disagreements between the same records stay `disputed`. Publishing first checks that the database holds exactly the approved review and aborts otherwise. A video reference links only the fragments that contain the disputed claim.
 5. **Quality report before import** (per source): unknown/missing columns, duplicates (within and across sources), empty records, broken links, invalid timestamps, normalization errors, unmapped categories/crops, suspected personal data, records without context, contradictions + synonym candidates. Wait for my OK before importing.
 6. Embeddings: Gemini multilingual embedding model (Free); the same model for documents and queries; pauses within rate limits; skip already indexed records.
 
@@ -163,6 +163,9 @@ AskResponse = {
   claims: { id: string; text: string; source_ids: number[]; qualifier?: string }[];
   blocks: Block[];          // 1..config.maxBlocks (start: 3); order chosen by the model
   sources: SourceRef[];     // built by the SERVER from the DB, never by the model
+  clarifications?: { dispute_id: number; status: 'resolved' | 'conditional'; caption?: string; text: string; source_ids: number[] }[];
+                            // SERVER only: settled disputes touching the answer («Уточнено автором» / «Залежить від умов»,
+                            // replaced by `caption` when the owner's review gives the dispute its own)
   quota: { user_remaining: number; user_limit: number; global_exhausted: boolean; resets_at: string };
 };
 SourceRef = { id: number; source_name: string; doc_type: string; url: string /* https, with timestamp */;
@@ -304,6 +307,17 @@ After PR 13: separate design pass → pre-deploy checklist → first public depl
 6. **Git workflow (owner decision, 2026-12-03): no direct pushes to `main`.** `main` is protected by a GitHub ruleset (no deletion, no force push, pull request required with 0 approvals, required status check `guard`, empty bypass list). For every change: (1) create a branch (`feat/…`, `fix/…`, `chore/…`); (2) commit, run `node scripts/check-forbidden.mjs --all` locally, push the branch; (3) open a PR (`gh pr create`, or give the owner the compare link) whose description is a short summary: what changed, which migrations, how it was tested; (4) STOP. The owner reviews and squash-merges in GitHub. Claude never merges a PR, never pushes to `main`, never changes the ruleset.
 7. **Database migrations** are applied to the live DB only AFTER the owner has merged the PR that contains them, unless the owner explicitly says otherwise in a message. Take a backup before applying; dry-run first.
 8. Only GitHub-owned actions (`actions/*`) may be used in workflows; `permissions` are read-only unless a job needs more.
+9. **Before opening a PR** (owner decision, 2026-12-05):
+   a) Self-check against recurring review findings:
+      - tests go through the real entry points (store / parse functions / RPC), not only straight into a component;
+      - new DB columns/tables/functions get explicit minimal grants (no table-level grant silently exposing new columns); RLS still correct;
+      - any change to links/data behind a published item sends it back to draft;
+      - no silent fallback to a different source/record/value; a missing required input fails loudly;
+      - entity matching uses the full synonym group (all spellings, Cyrillic/Latin, ru/uk);
+      - privacy: no names/handles/questions/full texts in public payloads, logs or the repo;
+      - the data path is tested end-to-end at least once (server → schema → client).
+   b) PRs touching the DB, Edge Functions, ask/search, privacy or published data: run ONE independent review with a subagent that gets only the diff, CLAUDE.md and the review checklist (no implementation context). Fix its blockers/should-fix, then open the PR with a short 'Pre-review' summary (findings fixed / deferred to issues). Docs/styling/config-only PRs skip it.
+   c) Merge rule: only security/privacy issues, data loss/corruption or a broken core feature block a merge. Display inaccuracies in features that are not public yet go to a [pre-deploy] issue and are fixed before that feature goes public. Re-review only after fixing blockers.
 
 ## Design notes (security review; record only — apply when building `search`/`ask`/UI)
 

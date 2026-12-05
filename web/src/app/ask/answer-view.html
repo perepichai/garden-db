@@ -1,4 +1,13 @@
 <div class="grid gap-3">
+  @for (x of response().clarifications ?? []; track x.dispute_id) {
+    <div class="block-card" data-testid="clarification" [attr.data-status]="x.status">
+      <p class="m-0 text-sm font-semibold">{{ x.caption || clarified[x.status] }}</p>
+      <p class="my-1">
+        {{ x.text }}
+        <gdb-source-chip [count]="x.source_ids.length" (open)="showClarification(x, $event)" />
+      </p>
+    </div>
+  }
   @for (b of response().blocks; track $index) {
     <gdb-block-host [block]="b" />
   }

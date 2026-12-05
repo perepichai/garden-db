@@ -1,5 +1,6 @@
 // Adapter: YouTube spreadsheet exports (answers / transcripts / videos CSV + handbook.md)
 // -> common document schema. All source-specific knowledge lives in sources/<id>.config.ts.
+import { loadReview, reviewDisputes, type FoundDispute } from '../lib/disputes.ts';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -30,10 +31,6 @@ export interface PreparedDoc {
 export interface PreparedVideo {
   source_id: string; source_media_id: string; title: string; url: string; kind: string;
   published_at: string | null; meta: Record<string, unknown>;
-}
-export interface PreparedDispute {
-  topic: string; crop: string; status: 'open'; versions: { position: string }[];
-  answer_nos: string[]; video_nos: string[]; video_ids: string[]; section: string;
 }
 
 const nz = (s: string | undefined | null): string | null => (s && s.trim() ? s.trim() : null);
@@ -515,7 +512,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   for (const h of handleSet) if (h.length > 3 && blob.includes(h)) handlesInOutput++;
 
   // ---- handbook section 14: contradictions -> disputes ------------------------
-  const disputes: PreparedDispute[] = [];
+  const found: FoundDispute[] = [];
   const hbPath = join(dataDir, config.files.handbook);
   if (existsSync(hbPath)) {
     const lines = readFileSync(hbPath, 'utf8').split(/\r?\n/);
@@ -540,14 +537,18 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
         }
         const crop = /персик/i.test(topic) ? 'peach' : /груш/i.test(topic) ? 'pear' : config.defaults.crop;
         const vn = uniq(vnos);
-        disputes.push({
-          topic, crop, status: 'open', versions: [{ position: variants }],
+        found.push({
+          topic, crop, versions: [{ position: variants }],
           answer_nos: uniq(nos), video_nos: vn,
           video_ids: uniq(vn.map((n) => idByNo.get(n)).filter((x): x is string => !!x)), section,
         });
       }
     }
   }
+  // the owner's review (publish / drop / status) and the narrowing of video references to the fragments in question
+  const reviewPath = config.files.disputeReview ? join(dataDir, config.files.disputeReview) : null;
+  const review = loadReview(reviewPath);
+  const { disputes, links: disputeLinks, problems: disputeProblems } = reviewDisputes(found, review, docs);
   const answerNos = new Set(docs.filter((d) => d.doc_type !== 'transcript').map((d) => d.legacy_no));
   const disputeBadRefs = disputes.flatMap((d) => [
     ...d.answer_nos.filter((n) => !answerNos.has(n as string | null)).map((n) => `"${d.topic}": answer №${n}`),
@@ -631,7 +632,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
       top_derived: Object.fromEntries(topEntries(derivedCounts, 25)),
     },
     short_replies: { low_info_excluded_from_ai_context: lowInfoList, short_but_kept_with_question: shortKept },
-    disputes: { count: disputes.length, unresolved_refs: disputeBadRefs },
+    disputes: { count: disputes.length, approved: disputes.filter((d) => d.approved).length, dropped: disputes.filter((d) => d.publication === 'dropped').length, unresolved_refs: disputeBadRefs, problems: disputeProblems, links: disputeLinks },
     synonym_candidates: { unmapped_entity_tokens_total: unmappedEntities.size, top: topEntries(unmappedEntities, 300) },
   });
 

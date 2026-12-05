@@ -364,7 +364,34 @@ one model call and the server-side validation of its reply. The site still uses 
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota) is applied; `20261204140000` (retrieval) and `20261204150000` (ai_log) are not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  `20261204130000` (quota), `20261204140000` (retrieval) and `20261204150000` (ai_log) are applied; `20261204160000` (dispute review) is not yet. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+
+## Contradictions (disputes)
+
+Source: the contradictions section of the source's material, plus the owner's review in
+`data/<source_id>/dispute-review.json` (private; `files.disputeReview` in the source config; part of the private backup of
+`data/`). Per topic: `decision` publish | drop, `status` open | resolved | conditional, `fragments` (expressions that all
+must match a transcript fragment of a referenced video for it to be linked; answer links are always kept), `resolution` +
+`resolution_records` for a settled one, `topic_match` (expressions, all must match, that a claim needs to be about a settled dispute), optional
+`version_override`. The configured file is required: `source:prepare`
+fails when it is missing.
+
+1. `source:prepare` applies the review (`scripts/lib/disputes.ts`); links before / after are in the quality report
+   (`disputes.links`), together with problems (unreviewed topic, resolution without records).
+2. `source:import` upserts them and rebuilds this source's links. It **never publishes**: a new or changed dispute
+   (its text, or its set of linked records and resolution carriers) is a draft, a dropped one stays in the table as `dropped` with the reason.
+3. `node scripts/disputes-publish.ts <source_id>` writes the SQL; with `--apply` it first compares the database with the
+   review (versions, status, line, caption, `topic_match`, links; any difference aborts and is listed), then publishes the
+   approved drafts that have a visible, citable linked record (settled ones: a non-blank line and all its carriers
+   visible). Owner's OK required.
+
+In answers an open dispute may appear as the `disputes` block. A resolved or conditional one is never shown as an open
+conflict: `ask` adds a server-written clarification («Уточнено автором» / «Залежить від умов», or the dispute's own
+`caption` from the review file) with the records carrying the resolution. If ANY of those records is hidden, the
+dispute is invisible to anon (line included) and `ask` shows no clarification. Anon reads only
+`dispute_documents(dispute_id, document_id)`; `is_resolution` is internal.
+Migration `20261204160000`. The SQL rules above are tested on all migrations in an in-memory Postgres
+(`supabase/tests/disputes-db.test.ts`, PGlite, part of `npm run test:functions`).
 
 ## UI block catalog (shared by `ask` and the web app)
 

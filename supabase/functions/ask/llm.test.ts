@@ -1,5 +1,8 @@
 // The model step of `ask` (run with: npm run test:functions). No network; placeholder records and replies.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { aiConfig } from '../_shared/ai.config.ts';
 import { cropAttributes } from '../_shared/crops.config.ts';
@@ -7,6 +10,8 @@ import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schem
 import { finishAnswer, type Grounding } from './answer.ts';
 import { assemble, estimateTokens, excerpt, renderEntry } from './context.ts';
 import { findEntities } from './entities.ts';
+import { disputesSql, publishSql } from '../../../scripts/lib/disputes-sql.ts';
+import { loadReview, reviewDisputes } from '../../../scripts/lib/disputes.ts';
 import { buildRequest, generate } from './generate.ts';
 import { SYSTEM_PROMPT, userMessage } from './prompt.ts';
 import { dropNulls, providerSchema } from './provider-schema.ts';
@@ -315,3 +320,129 @@ test('a long passage copied from an uncited source drops the claim too', () => {
   const long = Array.from({ length: 25 }, (_, i) => `слово${i}`).join(' ');
   assert.equal(finish([claim('c1', [1], long)], [answerBlock('c1')], ground([doc(1), doc(2, { text_clean: long })])).answer.status, 'not_found');
 });
+
+test('settled disputes: not an open conflict; the server adds the resolution line with the records carrying it', () => {
+  const { neighbor_of: _, ...carrier } = doc(33);
+  const dispute = { id: 6, topic: 'Тема', crop: null, status: 'resolved' as const, versions: [], document_ids: [11, 33], resolution: 'Уточнена **лінія**.', resolution_documents: [carrier], topic_match: ['твердження'] };
+  const g = ground([doc(11), doc(12)], { disputes: [dispute] });
+  const claims = [claim('c1', [1]), claim('c2', [2])];
+  const block = { view: 'disputes', props: { topic: 'Тема', dispute_ids: [6], positions: [{ claim_ids: ['c1'] }, { claim_ids: ['c2'] }] } };
+  const out = finish(claims, [block, card('Summit', [attr('fruit', 'disputed', ['c1', 'c2'])])], g);
+  assert.deepEqual(out.answer.blocks.map((b) => b.view), ['answer', 'variety_card']);
+  const b = out.answer.blocks[1]!;
+  assert.ok(b.view === 'variety_card' && b.props.attributes.find((a) => a.key === 'fruit')!.status === 'confirmed');
+  assert.deepEqual(out.answer.clarifications, [{ dispute_id: 6, status: 'resolved', text: 'Уточнена лінія.', source_ids: [33] }]);
+  assert.ok(out.answer.sources.some((x) => x.id === 33));
+  // an answer that does not touch it gets no clarification
+  assert.equal(finish([claim('c2', [2])], [answerBlock('c2')], g).answer.clarifications, undefined);
+  const own = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, caption: 'Змінювалося з часом:' }] });
+  const captioned = finish([claim('c1', [1])], [answerBlock('c1')], own).answer;
+  assert.equal(captioned.clarifications![0]!.caption, 'Змінювалося з часом:');
+  assert.ok(askResponseSchema.safeParse({ ...captioned, quota: { user_remaining: 1, user_limit: 2, global_exhausted: false, resets_at: '2026-12-06T00:00:00Z' } }).success);
+  const m = userMessage('q', '', [], [dispute], new Map([[11, 1]]));
+  assert.match(m, /<dispute id="6" status="resolved" sources="1">/);
+  assert.match(m, /resolution: Уточнена/);
+});
+
+test('carriers hidden: no clarification, no source chip, no resolution line for the model', () => {
+  const { neighbor_of: _, ...carrier } = doc(33);
+  for (const status of ['resolved', 'conditional'] as const) {
+    const dispute = { id: 6, topic: 'Тема', crop: null, status, versions: [], document_ids: [11], resolution: 'Уточнена лінія', resolution_documents: [], topic_match: ['твердження'] };
+    // a linked record is cited, but it does not carry the resolution
+    const out = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes: [dispute] })).answer;
+    assert.equal(out.status, 'ok');
+    assert.equal(out.clarifications, undefined);
+    assert.deepEqual(out.sources.map((x) => x.id), [11]);
+    assert.doesNotMatch(userMessage('q', '', [], [dispute], new Map([[11, 1]])), /Уточнена лінія/);
+    // the same with a visible carrier shows it, with the carrier as its only source
+    const seen = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes: [{ ...dispute, resolution_documents: [carrier] }] })).answer;
+    assert.deepEqual(seen.clarifications![0]!.source_ids, [33]);
+  }
+});
+
+// ---- the import side: the owner's review -----------------------------------------------------------------------------
+test('review: video references link only matching fragments; dropped kept with the reason; publishing is separate', () => {
+  const rec = (source_doc_id: string, text_clean: string, media_ref = 'v') => ({ source_doc_id, doc_type: 'transcript', media_ref, text_clean, key_facts: null, is_hidden: false });
+  const records = [rec('v@1', 'Сорт Альфа, S1 S2'), rec('v@2', 'Сорт Альфа росте'), rec('v@3', 'S1 S2 іншого сорту'), rec('w@1', 'Альфа S1 S2', 'w')];
+  const found = ['A', 'B', 'C'].map((topic) => ({ topic, crop: 'sweet_cherry', versions: [{ position: 'x' }], answer_nos: ['5'], video_nos: ['1'], video_ids: ['v'], section: '1' }));
+  const out = reviewDisputes(
+    found,
+    {
+      A: { decision: 'publish', status: 'resolved', fragments: ['альфа', 'S1\\s?S2'], resolution: 'Лінія', topic_match: ['альфа'], resolution_records: { answers: ['7'], fragments: ['w@1'] } },
+      B: { decision: 'drop', status: 'open', reason: 'не суперечність' },
+    },
+    records,
+  );
+  const [a, b, unreviewed] = out.disputes;
+  assert.deepEqual([a!.fragment_ids, a!.answer_nos, a!.approved, a!.publication], [['v@1', 'w@1'], ['5', '7'], true, 'draft']);
+  assert.deepEqual([b!.publication, b!.approved, b!.review_reason, b!.fragment_ids, b!.answer_nos], ['dropped', false, 'не суперечність', [], ['5']]);
+  assert.deepEqual([unreviewed!.approved, unreviewed!.publication, unreviewed!.fragment_ids], [false, 'draft', []]);
+  assert.deepEqual(out.links.map((l) => [l.fragmentsBefore, l.fragmentsAfter]), [[3, 2], [3, 0], [3, 0]]);
+  assert.deepEqual(out.problems, ['not reviewed: "C"']);
+
+  const q = { str: (v: unknown) => (v == null ? 'null' : `$q$${String(v)}$q$`), arr: (x: string[]) => `array[${x.join(',')}]`, json: (v: unknown) => `$q$${JSON.stringify(v)}$q$` };
+  const sql = disputesSql('s', out.disputes, q);
+  assert.ok(!/publication_status = 'published'\s*(,|where)/.test(sql));
+  assert.match(sql, /delete from public\.dispute_documents/);
+  const publish = publishSql('s', [a!], q);
+  assert.match(publish, /set publication_status = 'published'/);
+  assert.match(publish, /not x\.is_hidden and not x\.low_info/);
+});
+
+test('a configured review file must exist and hold a disputes object', () => {
+  assert.deepEqual(loadReview(null), {});
+  assert.throws(() => loadReview(join(tmpdir(), 'gdb-no-such-review.json')), /configured .* but missing/);
+  const dir = mkdtempSync(join(tmpdir(), 'gdb-review-'));
+  try {
+    const path = join(dir, 'review.json');
+    writeFileSync(path, '{"_comment": "x"}');
+    assert.throws(() => loadReview(path), /no "disputes" object/);
+    writeFileSync(path, '{"disputes": {"A": {"decision": "drop", "status": "open"}}}');
+    assert.equal(loadReview(path)['A']!.decision, 'drop');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('import SQL: a published dispute goes back to draft when its set of links or carriers differs', () => {
+  const quote = { str: (v: unknown) => (v == null ? 'null' : `'${String(v)}'`), arr: (a: string[]) => `array[${a.map((x) => `'${x}'`).join(',')}]::text[]`, json: (v: unknown) => `'${JSON.stringify(v)}'` };
+  const d = reviewDisputes([{ topic: 'A', crop: 'sweet_cherry', versions: [{ position: 'x' }], answer_nos: ['5'], video_nos: [], video_ids: [], section: '1' }], {}, []).disputes;
+  const sql = disputesSql('s', d, quote);
+  const check = sql.indexOf("set publication_status = 'draft'");
+  assert.ok(check > 0 && check < sql.indexOf('delete from public.dispute_documents'), 'compared before the links are rebuilt');
+  assert.match(sql, /jsonb_build_array\(l\.document_id, l\.is_resolution\)/);
+  assert.match(sql, /is distinct from/);
+});
+
+test('clarification records count against the source cap, so the response stays valid', () => {
+  const carriers = (from: number) => Array.from({ length: 6 }, (_, i) => { const { neighbor_of, ...d } = doc(from + i); return d; });
+  const disputes = [101, 201, 301].map((from, i) => ({ id: i + 1, topic: 'Тема', crop: null, status: 'resolved' as const, versions: [], document_ids: [11], resolution: 'Лінія', resolution_documents: carriers(from), topic_match: ['твердження'] }));
+  const out = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes })).answer;
+  assert.equal(out.status, 'ok');
+  assert.deepEqual(out.claims.map((x) => x.source_ids), [[11]]);
+  assert.deepEqual(out.clarifications!.map((x) => x.dispute_id), [1, 2, 3]);
+  assert.equal(out.sources.length, 15);
+  assert.ok(askResponseSchema.safeParse({ ...out, quota: { user_remaining: 1, user_limit: 2, global_exhausted: false, resets_at: '2026-12-06T00:00:00Z' } }).success);
+});
+
+test('a settled dispute concerns only claims on its topic: other conflicts of the same record stay disputed', () => {
+  const { neighbor_of: _, ...carrier } = doc(33);
+  const alleles = { id: 2, topic: 'S-алелі Rita', crop: 'sweet_cherry', status: 'resolved' as const, versions: [], document_ids: [11, 33], resolution: 'S5S22.', resolution_documents: [carrier], topic_match: ['rita', 'S\\s?\\d|алел'] };
+  const g = ground([doc(11, { text_clean: 'Rita: S5S22. Кальцій зменшує розтріскування.' }), doc(12, { text_clean: 'Кальцій не допомагає від розтріскування.' })], { disputes: [alleles] });
+  const claims = [claim('c1', [1], 'Кальцій зменшує розтріскування Rita.'), claim('c2', [2], 'Кальцій не допомагає від розтріскування Rita.')];
+  const block = (ids: number[] | null) => ({ view: 'disputes', props: { topic: 'Розтріскування', dispute_ids: ids, positions: [{ claim_ids: ['c1'] }, { claim_ids: ['c2'] }] } });
+  for (const ids of [null, [2]]) {
+    const out = finish(claims, [block(ids), card('Summit', [attr('cracking', 'disputed', ['c1', 'c2'])])], g).answer;
+    assert.deepEqual(out.blocks.map((b) => b.view), ['disputes', 'variety_card']);
+    const b = out.blocks[1]!;
+    assert.ok(b.view === 'variety_card' && b.props.attributes.find((a) => a.key === 'cracking')!.status === 'disputed');
+    assert.equal(out.clarifications, undefined);
+  }
+  // on the topic: the card's frame (variety + attribute) counts, and the old value is not shown as a conflict
+  const rita = ground([doc(11, { text_clean: 'Rita S5S22' }), doc(12, { text_clean: 'Rita S6S22' })], { disputes: [alleles], synonyms: [...synonyms, { entity_type: 'variety', canonical: 'Rita', variants: ['Рита'] }] });
+  const out = finish([claim('c1', [1], 'S5S22.'), claim('c2', [2], 'S6S22.')], [card('Rita', [attr('s_alleles', 'disputed', ['c1', 'c2'])])], rita).answer;
+  const b = out.blocks[0]!;
+  assert.ok(b.view === 'variety_card' && b.props.attributes.find((a) => a.key === 's_alleles')!.status === 'confirmed');
+  assert.deepEqual(out.clarifications!.map((x) => x.dispute_id), [2]);
+});
+
