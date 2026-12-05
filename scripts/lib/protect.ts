@@ -59,6 +59,16 @@ export const overlaps = (ranges: readonly Range[], s: number, e: number) => rang
 /** Only the phrases of two or more words: a single word is too weak to outweigh evidence that a person is meant. */
 export const phrases = (ranges: readonly Range[]) => ranges.filter((r) => (r[2] ?? 1) >= 2);
 
+/** A given name up to a 2-letter inflection (`names` already lower-cased, ё->е). */
+export const givenNameTest = (names: readonly string[]) => (word: string) => {
+  const n = norm(word);
+  return names.some((g) => n === g || (n.startsWith(g) && n.length - g.length <= 2));
+};
+
+/** Single protected words one of which is a given name: side by side they read as a person's full name. */
+export const personAmong = (hits: readonly Range[], text: string, isGivenName: (w: string) => boolean) =>
+  hits.length > 1 && hits.every((h) => (h[2] ?? 1) === 1) && hits.some(([a, b]) => isGivenName(text.slice(a, b)));
+
 /** The whole phrase at [at, at + length) is protected: nothing in it is left outside the ranges. */
 export const isShielded = (ranges: readonly Range[], text: string, at: number, length: number) =>
   outside(ranges, text, at, at + length).length === 0;

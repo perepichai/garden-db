@@ -61,12 +61,22 @@ const GONE: [string, string, RegExp, string?][] = [
   ['9114', 'Это видно в саду, где работает Стелла Секретова.', /Стелла|Секретова/],
   ['9115', 'Юстина, спасибо за вопрос. Пишите на test@example.com.', /Юстина|example\.com/],
   ['9116', 'Привезли Gala Секретнов и Санбурст.', /Секретнов/, '@GalaSekretnov'],
+  ['9117', 'Вы правы, Скала, поливайте.', /Скала/],
+  ['9118', 'Вы правы, Скала.', /Скала/],
+  ['9119', 'Вы правы — Шалах.', /Шалах/],
+  ['9120', 'Вы про этот сорт, Скала?', /Скала/],
+  ['9121', 'Добрый день Скала поливайте.', /Скала/],
+  ['9122', 'Спасибо, дорогой Дроган, за вопрос.', /Дроган/],
+  ['9123', 'Это сад, где работает Линда Скала.', /Линда|Скала/],
+  ['9124', 'Линда Скала! Поливайте.', /Линда|Скала/],
+  ['9125', 'Это сад, где работает Зорг Дроган.', /Зорг|Дроган/],
 ];
 
 const result = run(
   [
     ...Object.entries(KEPT).map(([no, text]) => answer(no, text, '', no === '9001' ? 'Royal Tioga, Gala, Лэйт Лори.' : '')),
     ...GONE.map(([no, text, , asker]) => answer(no, text, asker)),
+    answer('9130', 'Привезли саженцы, их взял Дроган вчера.'),
   ],
   { publicPersons: ['Квентин Профессорский'], publicSurnames: ['Выдуманнов'], privateNames: [{ stem: 'секретнов' }], privatePairs: ['стелла секретова'] },
 );
@@ -85,6 +95,8 @@ test('a person spelled like a variety is still removed', () => {
 
 test('what a protected phrase suppressed is listed for the owner', () => {
   assert.ok(result.piiShielded.some((s) => s.record === 'a9002'));
+  // a surname removed elsewhere, left standing here because it is also spelled like a variety
+  assert.ok(result.piiShielded.some((s) => s.record === 'a9130' && s.kind === 'propagated_global'));
 });
 
 test('a one-word entry in publicPersons stops the run', () => {

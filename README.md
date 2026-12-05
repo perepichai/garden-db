@@ -523,8 +523,8 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   names and pairs are replaced even inside a protected phrase. A single protected word does not shelter a person: a
   pair with an unknown word, initials, nicknames, the asker's name and a form of address are still replaced unless a
   longer phrase, a cue («сорт», «подвой», «препарат») or a list of such names says otherwise (for the asker's name only
-  a longer phrase counts; a word before a comma in running text is not a form of address). Suppressed findings are
-  listed in the local `prepared/pii-shielded.csv`. Some places and
+  a longer phrase counts; a word before a comma in running text is not a form of address). What the word rules and the
+  propagation suppressed is listed in the local `prepared/pii-shielded.csv`. Some places and
   ordinary words are still over-replaced (open [data-quality] issue). The lists of public and private names are in the LOCAL file
   `data/<source_id>/pii-rules.json` (never committed: **back it up together with `data/`**). An independent scanner
   (`npm run` → `node scripts/pii-scan.ts <id> --rules`) and an oracle (every removed surname must be absent from every

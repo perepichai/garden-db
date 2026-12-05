@@ -10,7 +10,7 @@ import {
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
 import { givenNames, knownInitials, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
 import { buildPii, newPiiLog, type PiiRules } from '../lib/pii.ts';
-import { buildProtector, isShielded, overlaps } from '../lib/protect.ts';
+import { buildProtector, givenNameTest, isShielded, overlaps, personAmong } from '../lib/protect.ts';
 
 type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
 
@@ -216,6 +216,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     ...(piiRules.publicPersons ?? []),
     ...(piiRules.publicSurnames ?? []),
   ]);
+  const isGivenName = givenNameTest(givenNames);
   const nameScrub = { openings: 0, midReplacements: 0, repliesTouched: 0, nameLikeOpenings: 0 };
   const namesReview: { no: string; phrase: string }[] = []; // LOCAL file only (contains real text)
   const GREETINGS = /^(коллега|здравствуйте|добрый|доброго|уважаемый|уважаемая|дякую|спасибо|привет|вітаю|добрий|приветствую|да|нет)/i;
@@ -259,9 +260,12 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     const nl = textOriginal.match(/^\s*(\p{L}[\p{L}'’-]{2,}(?:\s+\p{L}[\p{L}'’-]{2,}){1,2})\s*[!?.,:;]+\s*/u);
     if (nl) {
       const words = nl[1].split(/\s+/);
-      // only an opening made of protected phrases and nothing else is kept for them
+      // only an opening made of protected phrases and nothing else is kept for them, unless it reads as a person
       const at = nl[0].indexOf(nl[1]);
-      const nameLike = !isShielded(protectedRanges(textOriginal), textOriginal, at, nl[1].length) &&
+      const ranges = protectedRanges(textOriginal);
+      const kept = isShielded(ranges, textOriginal, at, nl[1].length) &&
+        !personAmong(ranges.filter(([a, b]) => a >= at && b <= at + nl[1].length), textOriginal, isGivenName);
+      const nameLike = !kept &&
         words.every((w) => /^\p{Lu}/u.test(w) || /^[a-z'’-]+$/.test(w)) &&
         !words.some((w) => GREETINGS.test(w) || protectWords.has(w.toLowerCase().replace(/ё/g, 'е'))) &&
         !(config.anonymize.keepOpenings as readonly string[]).includes(nl[1]);
@@ -444,9 +448,9 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     // the same name elsewhere in the SAME record (other field, other case, inflected) goes too
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v && !keepNames) d[f] = pii.propagate(v, recToks, piiLog);
+      if (v && !keepNames) d[f] = pii.propagate(v, recToks, piiLog, rec, f);
     }
-    d.terms = d.terms.map((t) => (keepNames ? t : pii.propagate(t, recToks, piiLog))).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.terms = d.terms.map((t) => (keepNames ? t : pii.propagate(t, recToks, piiLog, rec, 'terms'))).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
@@ -457,9 +461,9 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // explicit rule: recommended sellers stay as written
     for (const f of ['question', 'text_original', 'text_clean', 'key_facts', 'context'] as const) {
       const v = d[f];
-      if (v) d[f] = pii.propagate(v, globalNames, piiLog, 'propagated_global');
+      if (v) d[f] = pii.propagate(v, globalNames, piiLog, d.doc_type[0] + d.legacy_no, f, 'propagated_global');
     }
-    d.terms = d.terms.map((t) => pii.propagate(t, globalNames, piiLog, 'propagated_global')).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
+    d.terms = d.terms.map((t) => pii.propagate(t, globalNames, piiLog, d.doc_type[0] + d.legacy_no, 'terms', 'propagated_global')).filter((t) => t && !/^\[[^\]]*\]$/.test(t.trim()));
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
