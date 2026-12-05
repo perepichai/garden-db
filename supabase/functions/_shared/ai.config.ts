@@ -2,7 +2,7 @@
 // imported by the Node maintenance scripts AND by Supabase Edge Functions (Deno).
 // Changing the embedding model/dimensions/version means: new migration for the column, re-run `embed`.
 
-/** One generation provider of `ask`, in fallback order. */
+/** Settings of one generation provider `ask` has code for. Which ones are called: `ask.providers`. */
 export interface ProviderConfig {
   id: 'gemini' | 'groq';
   model: string;
@@ -15,7 +15,7 @@ export interface ProviderConfig {
   limits: { rpm: number | null; rpd: number | null; tpm: number | null; tpd: number | null };
 }
 
-const providers: readonly ProviderConfig[] = [
+const models: readonly ProviderConfig[] = [
   {
     id: 'gemini',
     model: 'gemini-3.5-flash-lite',
@@ -78,6 +78,8 @@ export const aiConfig = {
     },
     promptMaxClaims: 7, // asked of the model: 4 Ukrainian claims took 471 of the 800 output tokens
     maxVerbatimWords: 20, // a claim repeating this many words in a row of a source is dropped
-    providers,
+    // Enabled providers, in fallback order. Gemini only (owner decision 2026-12-05); Groq is added here later.
+    providers: ['gemini'] as readonly ProviderConfig['id'][],
+    models,
   },
 } as const;

@@ -13,7 +13,7 @@ never a change to the application.
 ## Three rules
 
 1. **Zero cost.** No paid plans, add-ons or cards. Supabase Free, Gemini API from a Google AI Studio project **without
-   billing**, Groq Free (later), GitHub Pages. If anything asks for payment: stop.
+   billing**, GitHub Pages. If anything asks for payment: stop.
 2. **Accuracy.** No invented agronomic facts: answers come only from database content, with links to sources.
 3. **Owner control.** Nothing is published, and no public access is opened, without the owner's explicit OK.
 
@@ -308,7 +308,7 @@ Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `
 
 ## AI answers (Edge Function `ask`) — not deployed
 
-`supabase/functions/ask` is built in steps (CLAUDE.md «Agentic UI v1», track B): the gate, the daily quota, retrieval,
+`supabase/functions/ask` is built in steps ([docs/spec/agentic-ui.md](docs/spec/agentic-ui.md)): the gate, the daily quota, retrieval,
 one model call and the server-side validation of its reply. The site still uses fixtures (PR 12 connects it).
 
 - **Request** `POST /functions/v1/ask` `{ "question": "..." }` (at most 4 KB, question 1..500 characters).
@@ -334,25 +334,25 @@ one model call and the server-side validation of its reply. The site still uses 
   4. records with identical text (`content_hash`) are one context block citing all of them; a record without an `https`
      link is dropped, since nothing could cite it;
   5. entity hints: variety / rootstock / product / term names of the `synonyms` table found in the question.
-- **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.providers`): counted in estimated tokens
+- **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.models`): counted in estimated tokens
   (characters / `charsPerToken`) per provider, instructions and schema included. Found records go in search rank order,
   each as summary line (600 chars) + question (200) + excerpt of the text (700), never the full text; the first record
   that does not fit ends the list. Previous / next fragments only around the first 3 transcript hits, while room is
   left. Identical texts are one source number that cites all their records.
   | provider | model | input budget | max output | measured on 11 queries (2026-12-04) |
   |---|---|---|---|---|
-  | Gemini (first) | `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens |
-  | Groq (fallback) | `openai/gpt-oss-120b` | 6,000 | 800 | 9–15 of 15 found, almost no neighbours; 4.6–5.1K tokens |
+  | Gemini (only) | `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens |
+
+  Later: Groq (Free plan only) as a second provider; its code and settings are kept, disabled by `ask.providers`.
 - **Free-tier limits** (official docs, read 2026-12-04): Google publishes **no** per-model free numbers; they are shown
   per project at `aistudio.google.com/rate-limit` (read only; do not click «Set up billing» / «Upgrade»). Free-tier
-  content is used to improve Google products. Groq, `gpt-oss-120b`: 30 requests/minute, 1,000/day, **8,000
-  tokens/minute, 200,000/day** (confirm on the account's Limits page). So the fallback carries about **one question a
-  minute and some 35 a day**, not 1,000.
+  content is used to improve Google products. If Gemini fails, the answer is `ai_unavailable` and the site shows the
+  search results.
 - **Structured output** (`ask/provider-schema.ts`): derived from the zod schema; `oneOf` → `anyOf`, `const` → one-value
   `enum`, every property required (optional ones nullable), `additionalProperties: false`, no length keywords. Gemini:
-  `generationConfig.responseFormat.text.schema`; Groq: `response_format.json_schema` with `strict: true`. The reply is
-  always validated with zod afterwards. Verified with one real call: Gemini yes; **Groq not yet** (no key).
-- **Probe** (spends one real request): `node --env-file=.env scripts/llm-probe.ts <gemini|groq>`, invented sources only.
+  `generationConfig.responseFormat.text.schema`. The reply is always validated with zod afterwards. Verified with one
+  real Gemini call.
+- **Probe** (spends one real request): `node --env-file=.env scripts/llm-probe.ts gemini`, invented sources only.
 - **Server validation** (`ask/answer.ts`): only source numbers given to that call; claims repeating 20 words in a row of
   a source are dropped; markup and links stripped from all model text; variety / comparison / list names checked against
   the vocabulary or the cited sources; «disputed» needs two different texts or a published dispute; missing variety
@@ -364,7 +364,7 @@ one model call and the server-side validation of its reply. The site still uses 
 - **Deno**: `supabase/functions/ask/deno.json` maps `zod` to `npm:zod@4.6.7` (checked with `deno check` and `deno run`
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
-  → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
+  → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, optional `ALLOWED_ORIGINS`).
   `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) and `20261204160000` (dispute review) are applied. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ## Owner corrections of single cells
@@ -414,8 +414,8 @@ Migration `20261204160000` (applied 2026-12-05). The SQL rules above are tested 
 
 ## UI block catalog (shared by `ask` and the web app)
 
-`supabase/functions/_shared/ui-catalog/` is the single source of truth for «Запитати AI» answers (CLAUDE.md «Agentic UI
-v1»): `schemas.ts` (zod 4: the model's output, the `ask` response, every block's props, `SourceRef`), `validate.ts` (the
+`supabase/functions/_shared/ui-catalog/` is the single source of truth for «Запитати AI» answers ([docs/spec/agentic-ui.md](docs/spec/agentic-ui.md)):
+`schemas.ts` (zod 4: the model's output, the `ask` response, every block's props, `SourceRef`), `validate.ts` (the
 "drop, do not fail" rules, used by the server on the model's output and by the client on the response),
 `catalog.config.ts` (limits) and `fixtures.ts` (PLACEHOLDER responses for UI work: no real facts or sources).
 

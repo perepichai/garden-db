@@ -97,7 +97,7 @@ export const buildContext = (ranked: readonly number[], documents: readonly Cont
   return [...byHash.values()];
 };
 
-/** `ask` needs both provider keys; a missing Groq key only removes the fallback. */
+/** Provider keys of `ask`; the Groq key is unused while Groq is not enabled (ai.config.ts). */
 export interface AskDeps extends VectorDeps {
   env: VectorDeps['env'] & { groqKey: string };
 }

@@ -1,4 +1,4 @@
-// Retrieval result -> validated answer: Gemini first, then Groq, each with its own context inside its own budget.
+// Retrieval result -> validated answer: the enabled providers in order, each with its own context inside its own budget.
 import { aiConfig, type ProviderConfig } from '../_shared/ai.config.ts';
 import { finishAnswer, type Finished } from './answer.ts';
 import { assemble, estimateTokens, type Assembled } from './context.ts';
@@ -26,15 +26,18 @@ export interface Generated extends Finished {
   tokens?: { input: number | null; output: number | null; thinking: number | null };
 }
 
-/** Null answer = every provider failed (or none has a key): the caller answers `ai_unavailable`. */
+/** Null answer = every enabled provider failed (or none has a key): the caller answers `ai_unavailable`. */
 export const generate = async (
   fetcher: typeof fetch,
   keys: Keys,
   r: Retrieval,
   question: string,
+  enabled: readonly ProviderConfig['id'][] = aiConfig.ask.providers,
 ): Promise<Generated | { answer: null; attempts: string[] }> => {
   const attempts: string[] = [];
-  for (const p of aiConfig.ask.providers) {
+  for (const id of enabled) {
+    const p = aiConfig.ask.models.find((m) => m.id === id);
+    if (!p) throw new Error(`no settings for provider ${id}`);
     if (!keys[p.id]) continue;
     const { request, context } = buildRequest(r, question, p);
     if (context.entries.length === 0) continue;

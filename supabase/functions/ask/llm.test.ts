@@ -114,7 +114,7 @@ const retrieval = (docs: ContextDoc[]): Retrieval => ({ context: buildContext(do
 
 test('every provider request fits its input budget, also with many long records', () => {
   const docs = Array.from({ length: 15 }, (_, i) => doc(i + 1, { key_facts: 'факт '.repeat(300), text_clean: 'текст '.repeat(500), question: 'чому '.repeat(100) }));
-  for (const p of aiConfig.ask.providers) {
+  for (const p of aiConfig.ask.models) {
     const b = buildRequest(retrieval(docs), 'я'.repeat(500), p);
     assert.ok(b.tokens <= p.inputBudgetTokens, `${p.id}: ${b.tokens}`);
     assert.ok(b.context.entries.length >= 3, p.id);
@@ -226,7 +226,8 @@ const gemini = (output: unknown) => new Response(JSON.stringify({ candidates: [{
 const groq = (output: unknown) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }], usage: { prompt_tokens: 9 } }));
 const good = { claims: [claim('c1', [1])], blocks: [answerBlock('c1')] };
 
-test('providers: Gemini first; 429, timeout, garbage -> Groq; nothing works -> no answer', async () => {
+// Groq is disabled by config; its branch is kept working by naming it explicitly here (fake fetch, made-up keys).
+test('providers with Groq enabled: Gemini first; 429, timeout, garbage -> Groq; nothing works -> no answer', async () => {
   const run = async (first: () => Promise<Response>, second: () => Promise<Response> = async () => groq(good)) => {
     const bodies: any[] = [];
     const fake = (async (url: unknown, init: RequestInit) => {
@@ -234,7 +235,7 @@ test('providers: Gemini first; 429, timeout, garbage -> Groq; nothing works -> n
       bodies.push(JSON.parse(String(init.body)));
       return String(url).includes('googleapis') ? first() : second();
     }) as typeof fetch;
-    return { out: await generate(fake, { gemini: 'g', groq: 'q' }, retrieval([doc(1)]), 'питання'), bodies };
+    return { out: await generate(fake, { gemini: 'g', groq: 'q' }, retrieval([doc(1)]), 'питання', ['gemini', 'groq']), bodies };
   };
   const ok = await run(async () => gemini(good));
   assert.equal(ok.out.answer?.status, 'ok');
@@ -255,7 +256,7 @@ test('providers: Gemini first; 429, timeout, garbage -> Groq; nothing works -> n
   const none = await run(async () => new Response('x', { status: 500 }), async () => new Response('x', { status: 413 }));
   assert.equal(none.out.answer, null);
   assert.deepEqual(none.out.attempts, ['gemini:http:500', 'groq:rate:413']);
-  const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x');
+  const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x', ['gemini', 'groq']);
   assert.equal(noKey.answer, null);
 });
 
