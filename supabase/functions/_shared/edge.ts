@@ -52,6 +52,17 @@ const serviceCall = async (deps: GateDeps, path: string, init: { method: 'GET' |
   }
 };
 
+/**
+ * The same dependencies, with every call made through them cut off `ms` from now (on top of the call's own limit). A
+ * call cut this way fails like a timeout.
+ */
+export const withDeadline = <D extends GateDeps>(deps: D, ms: number): D => {
+  const deadline = AbortSignal.timeout(ms);
+  const fetch: typeof globalThis.fetch = (url, init) =>
+    deps.fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+  return { ...deps, fetch };
+};
+
 /** A database function. Arguments are built by the server from validated values. */
 export const serviceRpc =
   (deps: GateDeps) =>
@@ -65,6 +76,19 @@ export const serviceSelect =
     serviceCall(deps, query, { method: 'GET' });
 
 /**
+ * An ALLOWED_ORIGINS entry as a browser sends it: «https://host[:port]», so a pasted site address with a path or a
+ * final slash still matches. Null (and nothing allowed by it) for anything that is not an https address.
+ */
+const originOf = (entry: string): string | null => {
+  try {
+    const u = new URL(entry);
+    return u.protocol === 'https:' && !u.hostname.includes('*') ? u.origin : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Origin, preflight, method, configuration and the body (size-capped BEFORE parsing). Either the reply to send at once
  * or the parsed JSON plus the CORS headers for the later reply.
  */
@@ -74,7 +98,9 @@ export const openRequest = async (
 ): Promise<{ reply: Response } | { body: unknown; cors: Record<string, string> }> => {
   const { env } = deps;
   const origin = req.headers.get('origin');
-  const allowed = [...gateConfig.allowedOrigins, ...env.extraOrigins];
+  const extra = env.extraOrigins.map(originOf);
+  if (extra.includes(null)) deps.log({ ev: 'bad_allowed_origin' });
+  const allowed = [...gateConfig.allowedOrigins, ...extra.filter((o) => o !== null)];
   const cors = corsHeaders(origin, allowed);
   if (origin && !allowed.includes(origin)) return { reply: json(403, { error: 'forbidden' }, cors) };
   if (req.method === 'OPTIONS') return { reply: new Response(null, { status: 204, headers: cors }) };

@@ -273,7 +273,7 @@ the note «Смисловий пошук тимчасово недоступни
 | Embedding budget | Reserved atomically under one advisory lock BEFORE any provider call (`gate_embedding_reserve`): per user 20 NEW embeddings per UTC day; global 40 per minute; global search budget 600 per day = daily total 900 minus 300 reserved for «Запитати AI» (the future `ask` writes the `embed_ask_day` counter and shares the total). |
 | Provider trouble | 429/401/403 from the provider trips a 15-minute circuit breaker (no further provider calls); a timeout or 5xx gives the reservation back. In every case the search still answers from full-text + trigram with `degraded: true`. |
 | Logging | Only event codes and counts (`search`, `rate_limited`, `error`, with `vectors`, `rows`, `ms`). Never the query, the address, a key or a request body. |
-| CORS | Allowed origins: `localhost:4200` + the `ALLOWED_ORIGINS` secret (comma-separated; add the public site address before the first public deploy). Other browser origins get `403`. Non-browser clients are still rate limited. |
+| CORS | Allowed origins: `localhost:4200` + the `ALLOWED_ORIGINS` secret (comma-separated; add the public site address before the first public deploy; `https` entries only, a path or final slash is ignored). Other browser origins get `403`. Non-browser clients are still rate limited. |
 
 **Gemini free-tier limits.** Google's official rate-limit page does not publish a per-model table for
 `gemini-embedding-001`. The community-reported free-tier figures (RPM 100, TPM 30k, RPD 1,000) match what this project
@@ -309,7 +309,8 @@ Tests: `npm run test:functions` (Node, no network; fake fetch) and CI workflow `
 ## AI answers (Edge Function `ask`) — not deployed
 
 `supabase/functions/ask` is built in steps ([docs/spec/agentic-ui.md](docs/spec/agentic-ui.md)): the gate, the daily quota, retrieval,
-one model call and the server-side validation of its reply. The site still uses fixtures (PR 12 connects it).
+one model call and the server-side validation of its reply. The site calls it (`JsonAnswerSource`); until it is deployed,
+every question on a production build ends as «не вдалося отримати відповідь» with the search results.
 
 - **Request** `POST /functions/v1/ask` `{ "question": "..." }` (at most 4 KB, question 1..500 characters).
   **Response**: `AskResponse` of the shared UI catalog, always with `quota { user_remaining, user_limit,
@@ -321,6 +322,9 @@ one model call and the server-side validation of its reply. The site still uses 
   transaction under an advisory lock, before anything costs provider quota; nothing is refunded. A limit that is already
   reached is refused without taking the lock. If the database does
   not answer, `ask` answers `503` and calls nothing. There is no per-minute limit (owner decision).
+- **Time limits**: one deadline for everything up to the answer (`ask.deadlineMs`, 28 s; a call cut by it counts as a
+  timeout, so the reply is `ai_unavailable`), then 2 s for `ai_log` (`ask.logTimeoutMs`). The site waits 40 s
+  (`appConfig.askTimeoutMs`; a test keeps the margin) and never retries.
 - **Gate**: shared with `search` (`_shared/edge.ts`, `_shared/gate.ts`): allowed origins + `ALLOWED_ORIGINS`, body cap,
   user = HMAC of the trusted client-IP header (`HMAC_SECRET`); requests without it share one subject, so one quota.
 - **Retrieval** (`ask/retrieval.ts`, settings in `ai.config.ts` → `ask.retrieval`):
@@ -436,8 +440,9 @@ Migration `20261204160000` (applied 2026-12-05). The SQL rules above are tested 
   build (`ng serve`, and `ng test`) swaps `answer-source.provider.ts` for `answer-source.provider.dev.ts`, which answers
   from the fixtures; a keyword in the question picks one (`порівняй` → comparison, `сорт` → variety card, `запилюв` →
   list, `коли` → timing, `суперечн` → disputes, `манго` → not found, `ліміт` / `всім` → limits, `помилка` → unavailable;
-  anything else → answer). The production build has no AI transport yet (every question ends as «не вдалося отримати
-  відповідь») until `JsonAnswerSource` (PR 12).
+  anything else → answer). The production build uses `JsonAnswerSource` (one POST to `ask`, no retry), chosen by
+  `appConfig.answerSource` (`'off'`: no request is made). `ng serve -c live` runs the dev server against the real
+  function (it must be deployed; every question spends the daily quota).
 - A test fails if the zod versions in `package.json` and `web/package.json` differ.
 - `SourceRef.summary`: `null` or `''` (empty key_facts) is a valid state, never a reason to drop a source; the UI then
   hides the «Коротко:» label. The text is cut by `truncateSummary()`, which mirrors the SQL `kf_prefix` (tested against
@@ -461,7 +466,8 @@ Owner decision (2026-12-04): these items from the security re-review are deferre
 - [ ] **Licences accepted as build-time only**: `lightningcss` (MPL-2.0) and `caniuse-lite` (CC-BY-4.0) are not shipped in
   the site bundle; accepted by the owner.
 - [ ] Gemini free-tier limits confirmed in AI Studio and `gate.config.ts` adjusted (see Search gate).
-- [ ] `ALLOWED_ORIGINS` secret set to the public site address; address header behaviour verified (see Search gate).
+- [ ] `ALLOWED_ORIGINS` secret set to the public site origin (`https://host`, e.g. `https://<owner>.github.io`; used by
+  `search` and `ask`); address header behaviour verified (see Search gate).
 
 ## Resuming a paused Supabase project
 

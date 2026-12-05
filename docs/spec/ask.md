@@ -9,6 +9,7 @@ Part of the project instructions: [CLAUDE.md](../../CLAUDE.md) (its rules apply 
 5. Providers (owner decision 2026-12-05: Groq is NOT connected for now; the project launches with Gemini only): Gemini (Free, Flash/Flash-Lite) → refusal with search results (`ai_unavailable` → fallback search); handle 429 and timeouts.
 6. To the client: claims with clickable [n] + list of sources (id, source name, type, url, date) + quota state.
 7. ai_log: question, source_ids, provider, not_found, name_flag (boolean), time. No IP and no personal data.
+8. Time: the server has an overall deadline (`ask.deadlineMs` + `ask.logTimeoutMs`) well below the site's own limit for `ask` (`appConfig.askTimeoutMs`), or the user loses a counted question to a client timeout. The site never retries an `ask` request.
 
 **Later:** Groq (Free plan only) as a second provider: the code is kept, disabled by `ask.providers` in `ai.config.ts`; before enabling it, check the CURRENT official docs for structured output and free-tier limits (do not rely on memory; confirm on the account's Limits page) and verify with one real call counted against the daily budget (not done yet).
 

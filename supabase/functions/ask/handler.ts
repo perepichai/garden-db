@@ -5,9 +5,11 @@
 // Response: AskResponse (shared ui-catalog schema) with status ok | not_found | user_limit_reached |
 //           global_limit_reached | ai_unavailable (retrieval or every provider failed) and the quota state. The
 //           reservation is not refunded. Errors before a reservation: 400 / 403 / 405 / 413 / 503 { error }.
+// Time: one deadline for everything up to the answer, then a short one for ai_log (ai.config.ts → ask).
 // Logging: only event codes and counts. Never the question, the address, a key or a request body. (ai_log in the
 // database keeps the question, with contact details removed.)
-import { Unavailable, clientUser, json, openRequest, serviceRpc, serviceSelect } from '../_shared/edge.ts';
+import { aiConfig } from '../_shared/ai.config.ts';
+import { Unavailable, clientUser, json, openRequest, serviceRpc, serviceSelect, withDeadline } from '../_shared/edge.ts';
 import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schemas.ts';
 import { generate, type Generated, type Keys } from './generate.ts';
 import { parseQuestion } from './parse.ts';
@@ -26,9 +28,7 @@ const noAnswer = (status: 'user_limit_reached' | 'global_limit_reached' | 'ai_un
   answer: { status, claims: [], blocks: [], sources: [] },
 });
 
-export const createHandler = (deps: AskDeps) => {
-  const rpc = serviceRpc(deps);
-  const select = serviceSelect(deps);
+export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTimeoutMs: number } = aiConfig.ask) => {
   const keys: Keys = { gemini: deps.env.geminiKey, groq: deps.env.groqKey };
 
   const failure = (e: unknown, started: number): void =>
@@ -37,7 +37,8 @@ export const createHandler = (deps: AskDeps) => {
   /** ai_log is a record, not a condition: a failure to write it changes nothing for the user. */
   const remember = async (question: string, provider: string, status: AskResponse['status'], sourceIds: number[], nameFlag: boolean): Promise<void> => {
     try {
-      await rpc('ask_log_add', {
+      // its own limit: the request's deadline may already be spent
+      await serviceRpc(withDeadline(deps, limits.logTimeoutMs))('ask_log_add', {
         p_question: scrubForLog(question),
         p_source_ids: sourceIds,
         p_provider: provider,
@@ -50,16 +51,16 @@ export const createHandler = (deps: AskDeps) => {
   };
 
   /** After the reservation nothing is refunded, so any trouble still answers, with the quota state. */
-  const answerTo = async (question: string, reservation: Reservation, started: number): Promise<Outcome> => {
+  const answerTo = async (bounded: AskDeps, question: string, reservation: Reservation, started: number): Promise<Outcome> => {
     if (reservation.status !== 'ok') return noAnswer(LIMITED[reservation.status]);
     try {
-      const r = await retrieve(deps, rpc, select, question);
+      const r = await retrieve(bounded, serviceRpc(bounded), serviceSelect(bounded), question);
       const counts = { vectors: r.vectors, context: r.context.length, disputes: r.disputes.length, hints: r.hints.length };
       // nothing retrieved: there is no evidence a model could answer from
       const out: Generated | { answer: null; attempts: string[] } =
         r.context.length === 0
           ? { answer: { status: 'not_found', claims: [], blocks: [{ view: 'not_found', props: { reason: 'insufficient' } }], sources: [] }, nameFlag: false, provider: 'none', attempts: [] }
-          : await generate(deps.fetch, keys, r, question);
+          : await generate(bounded.fetch, keys, r, question);
       if (out.answer === null) {
         await remember(question, 'none', 'ai_unavailable', [], false);
         return { ...noAnswer('ai_unavailable'), counts: { ...counts, attempts: out.attempts } };
@@ -81,12 +82,14 @@ export const createHandler = (deps: AskDeps) => {
       };
     } catch (e) {
       failure(e, started);
+      await remember(question, 'none', 'ai_unavailable', [], false); // a counted question is recorded
       return noAnswer('ai_unavailable');
     }
   };
 
   return async (req: Request): Promise<Response> => {
     const started = Date.now();
+    const bounded = withDeadline(deps, limits.deadlineMs);
     const opened = await openRequest(req, deps);
     if ('reply' in opened) return opened.reply;
     const { body, cors } = opened;
@@ -95,8 +98,8 @@ export const createHandler = (deps: AskDeps) => {
 
     try {
       const { user, known } = await clientUser(req.headers, deps.env.hmacSecret);
-      const reservation = await reserveQuestion(rpc, user);
-      const { answer, counts } = await answerTo(question, reservation, started);
+      const reservation = await reserveQuestion(serviceRpc(bounded), user);
+      const { answer, counts } = await answerTo(bounded, question, reservation, started);
       // the server validates what it sends with the same schema the client re-validates with
       const response = askResponseSchema.parse({ ...answer, quota: reservation.quota });
       deps.log({ ev: 'ask', status: response.status, ...counts, ip_known: known, ms: Date.now() - started });

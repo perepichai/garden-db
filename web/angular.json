@@ -62,6 +62,11 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "live": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
             }
           },
           "defaultConfiguration": "production"
@@ -74,6 +79,9 @@
             },
             "development": {
               "buildTarget": "web:build:development"
+            },
+            "live": {
+              "buildTarget": "web:build:live"
             }
           },
           "defaultConfiguration": "development"

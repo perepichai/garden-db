@@ -57,6 +57,10 @@ export const aiConfig = {
   },
   // «Запитати AI» (Edge Function `ask`).
   ask: {
+    // Time limits of one request: everything up to the answer, then the ai_log write. Their sum stays well below the
+    // site's own limit (web appConfig.askTimeoutMs), or a counted question is lost to a client timeout.
+    deadlineMs: 28_000,
+    logTimeoutMs: 2_000,
     // Answers per UTC day (owner decision 2026-12-04, TEMPORARY). The ONLY place with these numbers: the UI gets them
     // from the quota state of every `ask` response. A question is counted before the LLM call and never refunded.
     quota: {

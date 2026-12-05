@@ -16,7 +16,7 @@ export type AnswerEvent =
 
 /**
  * The transport behind «Запитати» (CLAUDE.md «Agentic UI v1»): FixtureAnswerSource (development build), JsonAnswerSource
- * (PR 12, one POST to `ask`), later AgUiAnswerSource (Stage 7). Components never depend on a concrete transport.
+ * (one POST to `ask`), later AgUiAnswerSource (Stage 7). Components never depend on a concrete transport.
  */
 export interface AnswerSource {
   ask(question: string): Observable<AnswerEvent>;
@@ -25,8 +25,7 @@ export interface AnswerSource {
 export const ANSWER_SOURCE = new InjectionToken<AnswerSource>('AnswerSource');
 
 /**
- * The PRODUCTION transport until JsonAnswerSource (PR 12): there is no AI backend yet, so every question ends as
- * «не вдалося отримати відповідь». Lives here, not in answer-source.provider.ts, because the development build (and
- * `ng test`) replaces that file, and this behaviour must stay testable.
+ * The transport of `answerSource: 'off'`: no AI request, every question ends as «не вдалося отримати відповідь» (with
+ * the search results).
  */
 export const unavailableAnswerSource: AnswerSource = { ask: () => of({ type: 'error' }) };

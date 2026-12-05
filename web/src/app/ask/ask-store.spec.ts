@@ -128,7 +128,7 @@ describe('AskStore', () => {
     expect(makeStore(() => of()).store.state()).toBe('idle');
   });
 
-  it('production transport: no AI backend yet → error, nothing invented', () => {
+  it('transport switched off → error, nothing invented', () => {
     TestBed.configureTestingModule({
       providers: [AskStore, { provide: ANSWER_SOURCE, useValue: unavailableAnswerSource }],
     });

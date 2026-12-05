@@ -10,7 +10,7 @@
 
 export const gateConfig = {
   // Browsers only. Extra origins (e.g. the GitHub Pages site) are added through the ALLOWED_ORIGINS secret (comma-separated)
-  // when the owner decides the public address; requests without an Origin header (curl, servers) are still rate limited.
+  // when the owner decides the public address (https only; anything else allows nothing); requests without an Origin header (curl, servers) are still rate limited.
   allowedOrigins: ['http://localhost:4200', 'http://127.0.0.1:4200'],
 
   // The ONE header trusted for the client address. It must be a header the platform's edge sets itself and a client
