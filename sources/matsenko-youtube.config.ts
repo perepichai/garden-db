@@ -2,6 +2,7 @@
 // Mappings and attribution only: no raw data here, safe to commit.
 // Adding another source = another file like this one + an adapter name. No app code changes.
 
+import { notNames } from './vocab/matsenko-youtube.not-names.ts';
 import { protectedNames } from './vocab/matsenko-youtube.protected.ts';
 
 export default {
@@ -203,7 +204,7 @@ export default {
 
   // Personal-data pass (scripts/lib/pii.ts). The owner's lists of public experts / private names live in the LOCAL file
   // data/<source_id>/pii-rules.json (real names are never written into this committed file).
-  pii: { contactPlaceholder: '[контакти]', protectedNames },
+  pii: { contactPlaceholder: '[контакти]', protectedNames, notNames },
 
   // Tags derived from the TEXT (exact whole-token match through applied synonym groups; no fuzzy), stored apart
   // from the sheet's own tags so they can be recomputed or dropped. Variants shorter than minLetters are ignored;

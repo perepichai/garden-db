@@ -442,7 +442,15 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // ---- personal-data rules (Phase A2) ------------------------------------------------------------------------
   const protectForPii = new Set<string>(protectWords);
   for (const h of config.anonymize.ownHandles) for (const w of h.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 3) protectForPii.add(w);
+  const notNames = new Map<string, Set<string>>();
+  for (const e of config.pii.notNames) {
+    const key = e.type[0] + e.no;
+    const set = notNames.get(key) ?? new Set<string>();
+    e.words.forEach((w) => set.add(w.toLowerCase().replace(/ё/g, 'е')));
+    notNames.set(key, set);
+  }
   const pii = buildPii({
+    notNames,
     texts: docs.flatMap((d) => [d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]),
     protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, knownInitials, ownHandles: [...config.anonymize.ownHandles],
     rules: piiRules, protectedRanges, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
@@ -497,16 +505,19 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   const privateStems = piiRules.privateNames.map((p) => p.stem.toLowerCase().replace(/ё/g, 'е'));
   const excusable = (t: string) => !ownerTokens.has(t) && !privateStems.some((s) => t.startsWith(s));
   let oracleRemaining = 0;
+  const auditedMissing: string[] = []; // entries of the audited non-names that no longer match anything
   const oracleList: { record: string; token: string }[] = []; // LOCAL report only
   const oracleDocs = new Set<string>();
   for (const d of docs) {
-    // a removed word that stands inside a protected phrase there («Руби» in a variety name) is not that name
+    // a removed word that stands inside a protected phrase there («Руби» in a variety name) is not that name, and neither
+    // is a word audited as a non-name in this record
+    const audited = notNames.get(d.doc_type[0] + d.legacy_no);
     const words = new Set<string>();
     for (const s of [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]) {
       const shielded = protectedRanges(s);
       for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
         const w = m[0].toLowerCase().replace(/ё/g, 'е');
-        if (!excusable(w) || !overlaps(shielded, m.index, m.index + m[0].length)) words.add(w);
+        if (!excusable(w) || (!audited?.has(w) && !overlaps(shielded, m.index, m.index + m[0].length))) words.add(w);
       }
     }
     if (sellerRecords.has(d.doc_type[0] + d.legacy_no)) continue; // exempt by the explicit sellers rule
@@ -684,7 +695,14 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     synonym_candidates: { unmapped_entity_tokens_total: unmappedEntities.size, top: topEntries(unmappedEntities, 300) },
   });
 
+  for (const [key, set] of notNames) {
+    const own = docs.filter((d) => d.doc_type[0] + d.legacy_no === key).flatMap((d) => [d.question, d.text_clean, d.key_facts, d.context, ...d.terms]);
+    const present = new Set([...own.join(' ').matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m[0].toLowerCase().replace(/ё/g, 'е')));
+    auditedMissing.push(...[...set].filter((w) => !present.has(w)).map((w) => `${key}: ${w}`));
+  }
+
   (report as any).pii = {
+    audited_non_names_missing: auditedMissing, // a listed word that is not in its record: review the entry
     shielded_findings: new Set(piiLog.shielded.map((k) => k.record + '|' + k.token.toLowerCase())).size, // pii-shielded.csv (local)
     kept_rare_sentence_openers: new Set(piiLog.keptOpeners.map((k) => k.record + '|' + k.token.toLowerCase())).size,
     redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,

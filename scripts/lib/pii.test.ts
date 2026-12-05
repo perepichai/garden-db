@@ -23,7 +23,7 @@ const answer = (no: string, text: string, asker = '', keyFacts = '') => ({
   'Ответ': text, 'Автор вопроса': asker, 'Ключевые факты': keyFacts,
 });
 
-const run = (rows: Record<string, string>[], rules: object) => {
+const run = (rows: Record<string, string>[], rules: object, notNames: object[] = []) => {
   const dir = mkdtempSync(join(tmpdir(), 'pii-test-'));
   dirs.push(dir);
   writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }]));
@@ -32,7 +32,7 @@ const run = (rows: Record<string, string>[], rules: object) => {
   writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
   writeFileSync(join(dir, 'keyfacts-corrections.json'), '{"corrections":[]}');
   writeFileSync(join(dir, 'pii-rules.json'), JSON.stringify({ publicTokens: [], privateNames: [], ...rules }));
-  return prepare(config, dir, new Set());
+  return prepare({ ...config, pii: { ...config.pii, notNames } } as unknown as typeof config, dir, new Set());
 };
 
 // Variety names, kept. Number -> [answer text, asker handle]
@@ -98,6 +98,31 @@ test('what a protected phrase suppressed is listed for the owner', () => {
   assert.ok(result.piiShielded.some((s) => s.record === 'a9002'));
   // a surname removed elsewhere, left standing here because it is also spelled like a variety
   assert.ok(result.piiShielded.some((s) => s.record === 'a9130' && s.kind === 'propagated_global'));
+});
+
+test('a word audited as a non-name is kept in that record only, and never shelters anything else', () => {
+  const entry = (no: string, ...words: string[]) => ({ type: 'answer', no, words });
+  const r = run(
+    [
+      answer('9401', 'Учтите! Поливайте.'),
+      answer('9402', 'Учтите! Поливайте.'),
+      answer('9403', 'Приходил Учтите Вымышленко в сад.'),
+      answer('9404', 'Секретнов! Поливайте.'),
+      answer('9405', 'Это сад, где работает Зорг Тестландия.'),
+      answer('9406', 'Дальше идёт Тестландия и горы.'),
+    ],
+    { privateNames: [{ stem: 'секретнов' }] },
+    [entry('9401', 'Учтите'), entry('9403', 'Учтите'), entry('9404', 'Секретнов'), entry('9406', 'Тестландия'), entry('9999', 'Учтите')],
+  );
+  const text = (no: string) => r.docs.find((d) => d.legacy_no === no)!.text_clean;
+  assert.equal(text('9401'), 'Учтите! Поливайте.');
+  assert.doesNotMatch(text('9402'), /Учтите/);
+  assert.doesNotMatch(text('9403'), /Вымышленко/);
+  assert.doesNotMatch(text('9404'), /Секретнов/);
+  assert.doesNotMatch(text('9405'), /Зорг|Тестландия/);
+  assert.equal(text('9406'), 'Дальше идёт Тестландия и горы.');
+  assert.equal(r.report.pii.oracle.occurrences_still_present, 0);
+  assert.deepEqual(r.report.pii.audited_non_names_missing, ['a9403: учтите', 'a9404: секретнов', 'a9999: учтите']);
 });
 
 test('a one-word entry in publicPersons stops the run', () => {
