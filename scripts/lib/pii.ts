@@ -12,6 +12,7 @@
 //      redacted pairs that recur across records and may be public experts).
 // No personal name is ever written by this module into a committed file: rules come from data/<id>/pii-rules.json.
 
+import { findPhones } from './phones.ts';
 import { givenNameTest, outside, overlaps, personAmong, phrases, type Range } from './protect.ts';
 
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
@@ -25,7 +26,8 @@ export interface PiiRules {
   publicPairs?: string[]; // exact pairs to keep ("сен сей")
   publicInitials?: string[]; // letters only, lower case ("ав")
   privatePairs?: string[]; // pairs the owner confirmed as private (redacted; not flagged as "public expert?")
-  privateNames: { stem: string; onlyAddress?: boolean }[];
+  /** `notIn`: ids (source_doc_id) of records where this word is not that person (a brand spelled the same way). */
+  privateNames: { stem: string; onlyAddress?: boolean; notIn?: string[] }[];
 }
 export interface PiiOptions {
   texts: string[]; // the whole corpus (all fields): statistics for the "is this a common word?" test
@@ -42,6 +44,8 @@ export interface PiiOptions {
   /** Words (lower case, ё->е) the owner's audit shows are not names in THIS record (record key as passed to scrub). */
   notNames?: ReadonlyMap<string, ReadonlySet<string>>;
   protectedRanges?: (text: string) => Range[]; // vocabulary phrases and public persons
+  /** Record key -> private-name stems that do not apply there (resolved from `notIn`). */
+  privateExempt?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 export interface Leftover { record: string; field: string; kind: string; token: string; context: string; reason: string }
 export interface PiiLog {
@@ -93,7 +97,8 @@ export function buildPii(o: PiiOptions) {
   // a capitalized given name stays a candidate even when its stem looks like an ordinary word ("Максим" ~ "максимально")
   const isCandidate = (w: string) => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !isKnownNonPrivate(norm(w)) && (isGivenName(norm(w)) || !isCommonWord(w));
   const privatePairs = (o.rules.privatePairs ?? []).map(norm);
-  const privateHit = (n: string) => o.rules.privateNames.find((p) => n.startsWith(norm(p.stem)) && n.length - norm(p.stem).length <= 3);
+  const privateHit = (n: string, record: string) => o.rules.privateNames.find((p) =>
+    n.startsWith(norm(p.stem)) && n.length - norm(p.stem).length <= 3 && !o.privateExempt?.get(record)?.has(norm(p.stem)));
 
   // address position (a vocative): followed by "!" / "," / ":", right after a greeting or title, or the last word of the
   // text after a comma or dash ("... спасибо, Иван."). NOT any capitalized word that merely opens a sentence.
@@ -152,18 +157,12 @@ export function buildPii(o: PiiOptions) {
     for (const m of text.matchAll(/(?<![\w])@[\p{L}\p{N}_.-]+/gu)) {
       if (!own.includes(norm(m[0]).replace(/[.\-]+$/, ''))) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'handle', token: m[0] });
     }
-    // phones with separators
-    for (const m of text.matchAll(/(?<![\d])(?:\+?\d{1,3}[\s\-.()]*)?(?:\(?\d{2,4}\)?[\s\-.]*){2,5}\d{2,4}(?![\d])/g)) {
-      const digits = m[0].replace(/\D/g, '');
-      if (digits.length < 7 || digits.length > 14) continue;
-      if (/^\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}$/.test(m[0].trim()) || /^\d{1,5}\s*[–-]\s*\d{1,5}$/.test(m[0].trim())) continue;
-      // owner rule: fewer than 9 digits is NEVER a phone (dates, ranges, prices, sizes)
-      if (digits.length >= 9) spans.push({ s: m.index!, e: m.index! + m[0].trim().length, rep: o.contactPlaceholder, kind: 'phone', token: m[0].trim() });
-    }
+    // phones with separators (./phones.ts: only dates, round price ranges and size series are excused)
+    for (const p of findPhones(text)) spans.push({ ...p, rep: o.contactPlaceholder, kind: 'phone' });
     // private names from the local rules (anywhere, or only as a form of address)
     const words = [...text.matchAll(WORD)];
     for (const w of words) {
-      const hit = privateHit(norm(w[0]));
+      const hit = privateHit(norm(w[0]), record);
       if (hit && (!hit.onlyAddress || isAddress(text, w.index!, w[0].length) || isSentenceStart(text, w.index!))) spans.push({ s: w.index!, e: w.index! + w[0].length, rep: o.namePlaceholder, kind: 'private_name', token: w[0] });
     }
     // name candidates: runs of consecutive candidate words separated by one space
@@ -285,10 +284,11 @@ export function buildPii(o: PiiOptions) {
         const start = offset;
         offset += part.length + 1;
         const n = norm(part);
-        if (n.length < 4 || (audited?.has(n) && !privateHit(n))) return part;
-        const hit = list.some((t) => n === t || (n.startsWith(t) && n.length - t.length <= 3));
+        if (n.length < 4 || (audited?.has(n) && !privateHit(n, record))) return part;
+        const exempt = o.privateExempt?.get(record);
+        const hit = list.some((t) => !exempt?.has(t) && (n === t || (n.startsWith(t) && n.length - t.length <= 3)));
         if (!hit) return part;
-        if (!privateHit(n) && overlaps(shielded, start, start + part.length)) {
+        if (!privateHit(n, record) && overlaps(shielded, start, start + part.length)) {
           log.shielded.push({ record, field, kind, token: part, context: text.slice(Math.max(0, start - 45), start + part.length + 45).replace(/\s+/g, ' '), reason: 'kept: protected phrase' });
           return part;
         }
