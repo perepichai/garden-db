@@ -1,6 +1,8 @@
 // Contradictions after the owner's review: which records a dispute links, and what its publication state may become.
 // The review itself (decisions, match expressions, resolution lines) is source data: data/<source_id>/<file>, gitignored.
 
+import { existsSync, readFileSync } from 'node:fs';
+
 export type DisputeStatus = 'open' | 'resolved' | 'conditional';
 
 export interface ReviewEntry {
@@ -17,6 +19,22 @@ export interface ReviewEntry {
   /** Replaces the versions text taken from the source material. */
   version_override?: string;
 }
+
+/**
+ * The owner's review file. `null` = the source config names none. A configured file that is missing or unreadable stops
+ * the run: an empty review would silently drop the decisions, link narrowing and resolution lines.
+ */
+export const loadReview = (path: string | null): Record<string, ReviewEntry> => {
+  if (path === null) return {};
+  if (!existsSync(path)) {
+    throw new Error(`dispute review file is configured (files.disputeReview) but missing: ${path} — restore it from the private backup`);
+  }
+  const disputes = (JSON.parse(readFileSync(path, 'utf8')) as { disputes?: unknown }).disputes;
+  if (typeof disputes !== 'object' || disputes === null || Array.isArray(disputes)) {
+    throw new Error(`dispute review file has no "disputes" object: ${path}`);
+  }
+  return disputes as Record<string, ReviewEntry>;
+};
 
 export interface FoundDispute {
   topic: string;

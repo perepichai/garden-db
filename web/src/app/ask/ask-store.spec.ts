@@ -138,3 +138,60 @@ describe('AskStore', () => {
     expect(store.quota()).toBeNull();
   });
 });
+
+describe('AskStore: clarifications of settled disputes', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    sessionStorage.clear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T12:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const base = fixtures.answer;
+  const claimed = base.sources[0];
+  // a record that ONLY the clarification cites
+  const carrier = { ...claimed, id: 9001 };
+  const good = {
+    dispute_id: 2,
+    status: 'resolved',
+    text: 'Уточнене значення',
+    source_ids: [carrier.id],
+  };
+  const response = {
+    ...base,
+    sources: [...base.sources, carrier],
+    clarifications: [
+      good,
+      { dispute_id: 3, status: 'open', text: 'не уточнення', source_ids: [claimed.id] },
+      { dispute_id: 4, status: 'resolved', text: 'без джерела', source_ids: [4242] },
+      { ...good, text: 'повтор того самого спору' },
+      null,
+    ],
+  };
+
+  it('keeps a valid one and its source, fresh and restored; invalid ones are dropped alone', () => {
+    const { store } = makeStore(() => of(result(response)));
+    store.ask('калій');
+    const check = (s: AskStore) => {
+      expect(s.state()).toBe('done');
+      expect(s.response()?.claims).toHaveLength(base.claims.length);
+      expect(s.response()?.clarifications).toEqual([good]);
+      expect(s.response()?.sources.map((x) => x.id)).toContain(carrier.id);
+    };
+    check(store);
+
+    TestBed.resetTestingModule();
+    const restored = makeStore(() => of());
+    check(restored.store);
+    expect(restored.source.ask).not.toHaveBeenCalled();
+  });
+
+  it('keeps none without an answer, and none of their sources', () => {
+    const { store } = makeStore(() => of(result({ ...response, claims: [] })));
+    store.ask('калій');
+    expect(store.response()?.status).toBe('not_found');
+    expect(store.response()?.clarifications).toBeUndefined();
+    expect(store.response()?.sources).toEqual([]);
+  });
+});

@@ -8,8 +8,8 @@ export interface SqlQuote {
 }
 
 /**
- * Upsert by (topic, crop). The import never publishes: a new or CHANGED dispute is a draft (or dropped); an unchanged
- * published one stays published. The links of THIS source are rebuilt each time (links to other sources stay).
+ * Upsert by (topic, crop). The import never publishes: a new or CHANGED dispute (its text, or its set of linked records
+ * and carriers) is a draft (or dropped); an unchanged published one stays published. The links of THIS source are rebuilt each time (links to other sources stay).
  */
 export const disputesSql = (sourceId: string, disputes: readonly PreparedDispute[], q: SqlQuote): string => {
   const { str, arr, json } = q;
@@ -36,7 +36,16 @@ on conflict (topic, coalesce(crop, '')) do update set
     const carries =
       `((x.doc_type in ('answer', 'author_comment') and x.legacy_no = any(${arr(d.resolution_answer_nos)})) ` +
       `or (x.doc_type = 'transcript' and x.source_doc_id = any(${arr(d.resolution_fragment_ids)})))`;
-    return `delete from public.dispute_documents l using public.disputes dd, public.documents x
+    // a published dispute whose evidence changes (records or the ones carrying the resolution) goes back to review
+    return `update public.disputes dd set publication_status = 'draft'
+where ${own} and dd.publication_status = 'published'
+  and (select coalesce(jsonb_agg(jsonb_build_array(l.document_id, l.is_resolution) order by l.document_id), '[]'::jsonb)
+         from public.dispute_documents l join public.documents x on x.id = l.document_id
+        where l.dispute_id = dd.id and x.source_id = ${sid})
+      is distinct from
+      (select coalesce(jsonb_agg(jsonb_build_array(x.id, ${carries}) order by x.id), '[]'::jsonb)
+         from public.documents x where x.source_id = ${sid} and ((${answers}) or (${fragments})));
+delete from public.dispute_documents l using public.disputes dd, public.documents x
 where l.dispute_id = dd.id and l.document_id = x.id and x.source_id = ${sid} and ${own};
 insert into public.dispute_documents (dispute_id, document_id, is_resolution)
 select dd.id, x.id, ${carries} from public.disputes dd join public.documents x on x.source_id = ${sid}

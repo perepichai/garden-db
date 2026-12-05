@@ -130,7 +130,8 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
   const differ = (ids: readonly string[]): boolean => new Set(ids).size >= 2 && new Set(cited(ids).map((s) => hashOf.get(s))).size >= 2;
   // only an OPEN dispute is a conflict; a settled one is answered by its resolution line (clarifications below)
   const open = g.disputes.filter((d) => d.status === 'open');
-  const settled = g.disputes.filter((d) => d.status !== 'open' && !!d.resolution);
+  // settled only with a visible record that carries the resolution: without one the line is not shown at all
+  const settled = g.disputes.filter((d) => d.status !== 'open' && !!d.resolution && !!d.resolution_documents?.length);
   const published = new Set(open.map((d) => d.id));
   const touches = (d: Dispute, sources: ReadonlySet<number>): boolean => d.document_ids.some((id) => sources.has(id));
   const underDispute = (ids: readonly string[]): boolean => {
@@ -235,23 +236,24 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
 
   const used = new Set(blocks.flatMap(blockClaimIds));
   const sources = new Map<number, SourceRef>();
-  // settled disputes the answer touches (a cited record, or the model naming one): their line and its records first,
-  // so the source cap never drops a clarification
+  // settled disputes the answer touches (a cited record, or the model naming one). One carrying record of each is
+  // reserved first, so the source cap never drops a clarification; the others only take what the claims leave free,
+  // so clarifications never push the answer out
   const citedByAnswer = new Set(cited([...used]));
   const named = new Set(n.blocks.flatMap((b) => (b.view === 'disputes' ? (b.props.dispute_ids ?? []) : [])));
-  const clarifications: Clarification[] = settled
+  const carried: { line: Omit<Clarification, 'source_ids'>; records: SourceRef[] }[] = settled
     .filter((d) => named.has(d.id) || touches(d, citedByAnswer))
     .slice(0, c.maxClarifications)
     .flatMap((d) => {
       const carrying = (d.resolution_documents ?? []).flatMap((doc) => toSourceRef({ ...doc, neighbor_of: null }) ?? []);
-      const found = d.document_ids.filter((id) => citedByAnswer.has(id)).flatMap((id) => refs.get(id) ?? []);
-      const list = (carrying.length ? carrying : found).slice(0, c.maxSourcesPerClaim);
-      const line = plainText(d.resolution!).slice(0, c.maxClaimChars);
-      if (list.length === 0 || !line) return [];
-      for (const ref of list) sources.set(ref.id, ref);
+      // only the carrying records support the line
+      const records = carrying.slice(0, c.maxSourcesPerClaim);
+      const text = plainText(d.resolution!).slice(0, c.maxClaimChars);
+      if (records.length === 0 || !text) return [];
       const caption = plainText(d.caption ?? '').slice(0, c.maxLabelChars).trim();
-      return [{ dispute_id: d.id, status: d.status as Clarification['status'], ...(caption ? { caption } : {}), text: line, source_ids: list.map((x) => x.id) }];
+      return [{ line: { dispute_id: d.id, status: d.status as Clarification['status'], ...(caption ? { caption } : {}), text }, records }];
     });
+  for (const x of carried) sources.set(x.records[0]!.id, x.records[0]!);
 
   // at most maxSources sources in one response: later claims lose the extra ones (and drop when none is left)
   const kept: Claim[] = [];
@@ -263,6 +265,14 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
     const source_ids = ids.filter((id) => sources.has(id));
     if (source_ids.length) kept.push({ ...claim, source_ids });
   }
+  const clarifications: Clarification[] = carried.map(({ line, records }) => {
+    const source_ids = records.flatMap((ref) => {
+      if (!sources.has(ref.id) && sources.size >= c.maxSources) return [];
+      sources.set(ref.id, ref);
+      return [ref.id];
+    });
+    return { ...line, source_ids };
+  });
   if (kept.length < used.size) {
     // re-run the shared pruning on the SHAPED blocks (with labels: the response rules), so nothing points at a dropped claim
     const again = normalizeResponse({ claims: kept, blocks }, new Set(sources.keys()));

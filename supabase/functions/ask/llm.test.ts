@@ -1,5 +1,8 @@
 // The model step of `ask` (run with: npm run test:functions). No network; placeholder records and replies.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { aiConfig } from '../_shared/ai.config.ts';
 import { cropAttributes } from '../_shared/crops.config.ts';
@@ -8,7 +11,7 @@ import { finishAnswer, type Grounding } from './answer.ts';
 import { assemble, estimateTokens, excerpt, renderEntry } from './context.ts';
 import { findEntities } from './entities.ts';
 import { disputesSql, publishSql } from '../../../scripts/lib/disputes-sql.ts';
-import { reviewDisputes } from '../../../scripts/lib/disputes.ts';
+import { loadReview, reviewDisputes } from '../../../scripts/lib/disputes.ts';
 import { buildRequest, generate } from './generate.ts';
 import { SYSTEM_PROMPT, userMessage } from './prompt.ts';
 import { dropNulls, providerSchema } from './provider-schema.ts';
@@ -332,9 +335,6 @@ test('settled disputes: not an open conflict; the server adds the resolution lin
   assert.ok(out.answer.sources.some((x) => x.id === 33));
   // an answer that does not touch it gets no clarification
   assert.equal(finish([claim('c2', [2])], [answerBlock('c2')], g).answer.clarifications, undefined);
-  // without the carrying records: the cited linked record
-  const bare = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, resolution_documents: [] }] });
-  assert.deepEqual(finish([claim('c1', [1])], [answerBlock('c1')], bare).answer.clarifications![0]!.source_ids, [11]);
   const own = ground([doc(11)], { disputes: [{ ...dispute, status: 'conditional' as const, caption: 'Змінювалося з часом:' }] });
   const captioned = finish([claim('c1', [1])], [answerBlock('c1')], own).answer;
   assert.equal(captioned.clarifications![0]!.caption, 'Змінювалося з часом:');
@@ -342,6 +342,22 @@ test('settled disputes: not an open conflict; the server adds the resolution lin
   const m = userMessage('q', '', [], [dispute], new Map([[11, 1]]));
   assert.match(m, /<dispute id="6" status="resolved" sources="1">/);
   assert.match(m, /resolution: Уточнена/);
+});
+
+test('carriers hidden: no clarification, no source chip, no resolution line for the model', () => {
+  const { neighbor_of: _, ...carrier } = doc(33);
+  for (const status of ['resolved', 'conditional'] as const) {
+    const dispute = { id: 6, topic: 'Тема', crop: null, status, versions: [], document_ids: [11], resolution: 'Уточнена лінія', resolution_documents: [] };
+    // a linked record is cited, but it does not carry the resolution
+    const out = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes: [dispute] })).answer;
+    assert.equal(out.status, 'ok');
+    assert.equal(out.clarifications, undefined);
+    assert.deepEqual(out.sources.map((x) => x.id), [11]);
+    assert.doesNotMatch(userMessage('q', '', [], [dispute], new Map([[11, 1]])), /Уточнена лінія/);
+    // the same with a visible carrier shows it, with the carrier as its only source
+    const seen = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes: [{ ...dispute, resolution_documents: [carrier] }] })).answer;
+    assert.deepEqual(seen.clarifications![0]!.source_ids, [33]);
+  }
 });
 
 // ---- the import side: the owner's review -----------------------------------------------------------------------------
@@ -371,4 +387,40 @@ test('review: video references link only matching fragments; dropped kept with t
   const publish = publishSql([a!], q);
   assert.match(publish, /set publication_status = 'published'/);
   assert.match(publish, /not x\.is_hidden and not x\.low_info/);
+});
+
+test('a configured review file must exist and hold a disputes object', () => {
+  assert.deepEqual(loadReview(null), {});
+  assert.throws(() => loadReview(join(tmpdir(), 'gdb-no-such-review.json')), /configured .* but missing/);
+  const dir = mkdtempSync(join(tmpdir(), 'gdb-review-'));
+  try {
+    const path = join(dir, 'review.json');
+    writeFileSync(path, '{"_comment": "x"}');
+    assert.throws(() => loadReview(path), /no "disputes" object/);
+    writeFileSync(path, '{"disputes": {"A": {"decision": "drop", "status": "open"}}}');
+    assert.equal(loadReview(path)['A']!.decision, 'drop');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('import SQL: a published dispute goes back to draft when its set of links or carriers differs', () => {
+  const quote = { str: (v: unknown) => (v == null ? 'null' : `'${String(v)}'`), arr: (a: string[]) => `array[${a.map((x) => `'${x}'`).join(',')}]::text[]`, json: (v: unknown) => `'${JSON.stringify(v)}'` };
+  const d = reviewDisputes([{ topic: 'A', crop: 'sweet_cherry', versions: [{ position: 'x' }], answer_nos: ['5'], video_nos: [], video_ids: [], section: '1' }], {}, []).disputes;
+  const sql = disputesSql('s', d, quote);
+  const check = sql.indexOf("set publication_status = 'draft'");
+  assert.ok(check > 0 && check < sql.indexOf('delete from public.dispute_documents'), 'compared before the links are rebuilt');
+  assert.match(sql, /jsonb_build_array\(l\.document_id, l\.is_resolution\)/);
+  assert.match(sql, /is distinct from/);
+});
+
+test('clarification records count against the source cap, so the response stays valid', () => {
+  const carriers = (from: number) => Array.from({ length: 6 }, (_, i) => { const { neighbor_of, ...d } = doc(from + i); return d; });
+  const disputes = [101, 201, 301].map((from, i) => ({ id: i + 1, topic: 'Тема', crop: null, status: 'resolved' as const, versions: [], document_ids: [11], resolution: 'Лінія', resolution_documents: carriers(from) }));
+  const out = finish([claim('c1', [1])], [answerBlock('c1')], ground([doc(11)], { disputes })).answer;
+  assert.equal(out.status, 'ok');
+  assert.deepEqual(out.claims.map((x) => x.source_ids), [[11]]);
+  assert.deepEqual(out.clarifications!.map((x) => x.dispute_id), [1, 2, 3]);
+  assert.equal(out.sources.length, 15);
+  assert.ok(askResponseSchema.safeParse({ ...out, quota: { user_remaining: 1, user_limit: 2, global_exhausted: false, resets_at: '2026-12-06T00:00:00Z' } }).success);
 });

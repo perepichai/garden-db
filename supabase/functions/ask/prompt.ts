@@ -39,7 +39,7 @@ const renderDispute = (d: Dispute, numberOf: ReadonlyMap<number, number>): strin
     .filter(Boolean);
   const sources = d.document_ids.flatMap((id) => numberOf.get(id) ?? []);
   const lines = [`topic: ${asData(d.topic)}`, ...versions.map((v) => `version: ${asData(v)}`)];
-  if (d.status !== 'open' && d.resolution) lines.push(`resolution: ${asData(d.resolution)}`);
+  if (d.status !== 'open' && d.resolution && d.resolution_documents?.length) lines.push(`resolution: ${asData(d.resolution)}`);
   return `<dispute id="${d.id}" status="${d.status}" sources="${sources.join(',')}">\n${lines.join('\n')}\n</dispute>`;
 };
 

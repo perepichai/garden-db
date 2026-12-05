@@ -24,6 +24,7 @@ import {
   type AskStatus,
   type Block,
   type Claim,
+  type Clarification,
   type ModelBlock,
   type SourceRef,
   ATTRIBUTE_STATUSES,
@@ -32,6 +33,7 @@ import {
   blockClaimIds,
   blockSchema,
   claimSchema,
+  clarificationSchema,
   modelBlockSchema,
   modelBlockSchemas,
   quotaSchema,
@@ -209,6 +211,7 @@ const envelopeSchema = z.object({
   claims: z.unknown(),
   blocks: z.unknown(),
   sources: z.unknown(),
+  clarifications: z.unknown().optional(),
   quota: quotaSchema,
 });
 
@@ -216,11 +219,24 @@ const AI_STATUSES: readonly string[] = ['ok', 'not_found'] satisfies AskStatus[]
 const OTHER_STATUSES = ['user_limit_reached', 'global_limit_reached', 'ai_unavailable'] as const satisfies AskStatus[];
 const isOtherStatus = (s: string): s is (typeof OTHER_STATUSES)[number] => (OTHER_STATUSES as readonly string[]).includes(s);
 
+/** Each clarification on its own: an invalid one, a repeated dispute or one without a known source is dropped alone. */
+const parseClarifications = (raw: unknown, sources: ReadonlyMap<number, SourceRef>): Clarification[] => {
+  const out = new Map<number, Clarification>();
+  for (const item of asArray(raw).slice(0, c.maxClarifications * 4)) {
+    const p = clarificationSchema.safeParse(item);
+    if (!p.success || out.has(p.data.dispute_id) || out.size >= c.maxClarifications) continue;
+    const source_ids = [...new Set(p.data.source_ids.filter((id) => sources.has(id)))];
+    if (source_ids.length > 0) out.set(p.data.dispute_id, { ...p.data, source_ids });
+  }
+  return [...out.values()];
+};
+
 /**
  * Client side: parse an `ask` response with the same rules as the server. The status of an AI answer is recomputed
  * (`ok` with nothing valid left → `not_found`). Returns null when the envelope itself is unusable (unknown status, no
- * valid quota): the UI then shows its error state. Sources no surviving claim cites are dropped, so the «Звідки це»
- * sheet never lists more than the answer uses.
+ * valid quota): the UI then shows its error state. Clarifications of settled disputes are kept with an `ok` answer
+ * only. Sources that neither a surviving claim nor a clarification cites are dropped, so the «Звідки це» sheet never
+ * lists more than the answer uses.
  */
 export const parseAskResponse = (raw: unknown): AskResponse | null => {
   const env = envelopeSchema.safeParse(raw);
@@ -234,7 +250,13 @@ export const parseAskResponse = (raw: unknown): AskResponse | null => {
     if (p.success && !sources.has(p.data.id) && sources.size < c.maxSources) sources.set(p.data.id, p.data);
   }
   const n = normalizeResponse({ claims: env.data.claims, blocks: env.data.blocks }, new Set(sources.keys()));
-  const cited = new Set(n.claims.flatMap((x) => x.source_ids));
-  const out: AskResponse = { ...n, sources: [...sources.values()].filter((s) => cited.has(s.id)), quota };
+  const clarifications = n.status === 'ok' ? parseClarifications(env.data.clarifications, sources) : [];
+  const cited = new Set([...n.claims, ...clarifications].flatMap((x) => x.source_ids));
+  const out: AskResponse = {
+    ...n,
+    sources: [...sources.values()].filter((s) => cited.has(s.id)),
+    ...(clarifications.length ? { clarifications } : {}),
+    quota,
+  };
   return askResponseSchema.safeParse(out).success ? out : null;
 };

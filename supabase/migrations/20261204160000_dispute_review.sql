@@ -21,6 +21,22 @@ comment on column public.disputes.review_reason is 'Owner review note (internal,
 grant select (resolution, caption) on public.disputes to anon, authenticated;
 
 alter table public.dispute_documents add column is_resolution boolean not null default false;
+-- The core schema granted SELECT on the whole table, which would expose every column added later. Anon needs only the
+-- pairs; `is_resolution` is internal (`ask` reads it as the owner of the SECURITY DEFINER function).
+revoke select on public.dispute_documents from anon, authenticated;
+grant select (dispute_id, document_id) on public.dispute_documents to anon, authenticated;
+
+-- A settled dispute (its public line) is visible only while a record that carries the resolution is visible and citable.
+create or replace function private.dispute_visible(p_id bigint)
+returns boolean language sql stable security definer set search_path = ''
+as $$ select exists (select 1 from public.disputes x
+                     where x.id = p_id and x.publication_status = 'published'
+                       and exists (select 1 from public.dispute_documents dd
+                                   where dd.dispute_id = x.id and private.doc_visible(dd.document_id))
+                       and (x.status = 'open'
+                            or exists (select 1 from public.dispute_documents dd join public.documents d on d.id = dd.document_id
+                                       where dd.dispute_id = x.id and dd.is_resolution and not d.low_info
+                                         and private.doc_visible(dd.document_id)))) $$;
 
 -- `ask`: the same context as before, plus the line of a settled dispute and the visible records that carry it.
 create or replace function public.ask_context(p_ids bigint[], p_neighbors integer default 1)

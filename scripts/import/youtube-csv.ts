@@ -1,6 +1,6 @@
 // Adapter: YouTube spreadsheet exports (answers / transcripts / videos CSV + handbook.md)
 // -> common document schema. All source-specific knowledge lives in sources/<id>.config.ts.
-import { reviewDisputes, type FoundDispute, type ReviewEntry } from '../lib/disputes.ts';
+import { loadReview, reviewDisputes, type FoundDispute } from '../lib/disputes.ts';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -547,7 +547,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   }
   // the owner's review (publish / drop / status) and the narrowing of video references to the fragments in question
   const reviewPath = config.files.disputeReview ? join(dataDir, config.files.disputeReview) : null;
-  const review: Record<string, ReviewEntry> = reviewPath && existsSync(reviewPath) ? JSON.parse(readFileSync(reviewPath, 'utf8')).disputes : {};
+  const review = loadReview(reviewPath);
   const { disputes, links: disputeLinks, problems: disputeProblems } = reviewDisputes(found, review, docs);
   const answerNos = new Set(docs.filter((d) => d.doc_type !== 'transcript').map((d) => d.legacy_no));
   const disputeBadRefs = disputes.flatMap((d) => [
