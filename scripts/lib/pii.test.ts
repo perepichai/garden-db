@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import config from '../../sources/matsenko-youtube.config.ts';
 import { prepare } from '../import/youtube-csv.ts';
+import { findPhones } from './phones.ts';
 import { buildProtector } from './protect.ts';
 
 const dirs: string[] = [];
@@ -155,4 +156,61 @@ test('matching is by whole words with case endings only', () => {
   assert.deepEqual(hit('Гала Галя Галу Галина Санбурстов'), ['Гала']); // a 3-letter stem takes no endings on its own
   assert.deepEqual(hit('у Фрица Цана'), ['Фрица Цана']);
   assert.deepEqual(hit('royal tioga; Royal. Tioga; Royal, Tioga; Royal Tiogas; И.Выдуманнов'), ['royal tioga', 'И.Выдуманнов']);
+});
+
+// Digit groups that are NOT phones: dates, S-allele strings, variety designations, price / size ranges.
+const NOT_PHONES = [
+  'Это Рита ( S5 - S 22 ) 12.05. -22. 05. Дальше.',
+  'У нас Рита созревает 3 -8 .06. , а SMS -280 - 18 -25.05. , в зависимости от погоды.',
+  'Fertard ( France ) - 12- 20.07. , Final - 121 - 25 - 30.07. ( Germany ) поздний.',
+  'Семинар в г . Львов 27-28 . 01 2022 г. Приходите.',
+  'Final - 121 - 125 - 130 по размеру.',
+  'Цена 25 000 - 30 000 грн за гектар, или 100000-150000.',
+  'Калибр 26 - 28 - 30 - 32 - 34 мм.',
+];
+// made-up numbers in the usual spellings -> what must be left of the text around them
+const PHONES: [string, RegExp][] = [
+  ['Звоните 0000000000 после обеда.', /0000000000/],
+  ['Телефон 067 000 00 00.', /000 00/],
+  ['Телефон (067) 000-00-00.', /000-00/],
+  ['Телефон +38 067 000 00 00.', /000 00/],
+  ['Телефон 38067 000 00 00.', /000 00/],
+  ['Телефон 8-900-000-00-00.', /000-00/],
+  ['Телефон +995 500 00 00 00.', /00 00/],
+  ['Телефон 67 000 00 00.', /000 00/],
+  ['Звоните 12.05 067 000 00 00.', /000 00/],
+  ['Моб - 067 - 000 - 00 - 00.', /000 - 00/],
+  ['SMS - 0670000000.', /0000000/],
+];
+
+test('dates, S-alleles, variety designations and price or size ranges are not phones', () => {
+  const r = run([...NOT_PHONES.map((text, i) => answer(String(9600 + i), text)), ...PHONES.map(([text], i) => answer(String(9700 + i), text))], {});
+  const text = (no: number) => r.docs.find((d) => d.legacy_no === String(no))!.text_clean;
+  NOT_PHONES.forEach((s, i) => assert.doesNotMatch(text(9600 + i), /\[контакти/, s));
+  NOT_PHONES.forEach((s, i) => assert.equal(text(9600 + i).replace(/\s+/g, ''), s.replace(/\s+/g, ''), s));
+  PHONES.forEach(([s, gone], i) => { assert.match(text(9700 + i), /\[контакти/, s); assert.doesNotMatch(text(9700 + i), gone, s); });
+});
+
+test('a date in front of a phone number stays', () => {
+  assert.deepEqual(findPhones('с 12.05 067 000 00 00').map((p) => p.token), ['067 000 00 00']);
+});
+
+test('a private name does not apply in the records its notIn lists, and nowhere else', () => {
+  const rules = (notIn: string[]) => ({ privateNames: [{ stem: 'тестсек', onlyAddress: true, notIn }] });
+  const rows = [
+    answer('9801', 'Тестсек', '', 'Секатор — (Тестсек).'),
+    answer('9802', 'Лучше секаторы Тестсек, а пилы другие.'),
+    answer('9803', 'Тестсек, поливайте.'),
+    answer('9804', 'Это говорил Тестсек вчера.'),
+  ];
+  const r = run(rows, rules(['c9801', 'c9802']));
+  const doc = (no: string) => r.docs.find((d) => d.legacy_no === no)!;
+  assert.equal(doc('9801').text_clean, 'Тестсек');
+  assert.equal(doc('9801').key_facts, 'Секатор — (Тестсек).');
+  assert.equal(doc('9802').text_clean, 'Лучше секаторы Тестсек, а пилы другие.');
+  assert.doesNotMatch(doc('9803').text_clean, /Тестсек/);
+  assert.doesNotMatch(doc('9804').text_clean, /Тестсек/); // removed elsewhere = removed everywhere not listed
+  assert.equal(r.report.pii.oracle.occurrences_still_present, 0);
+  assert.throws(() => run(rows, rules(['c9999'])), /record not found/);
+  assert.throws(() => run([...rows, answer('9805', 'Поливайте.')], rules(['c9805'])), /not in this record/);
 });

@@ -461,8 +461,26 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     }
     notNames.set(key, set);
   }
+  // the owner's private names do not apply in the records listed in their `notIn` (LOCAL rules file). Every entry must
+  // still point at a record that holds the word: a stale one stops the run instead of silently changing what is removed.
+  const privateExempt = new Map<string, Set<string>>();
+  for (const [i, p] of piiRules.privateNames.entries()) {
+    const stem = lowerE(p.stem);
+    for (const id of p.notIn ?? []) {
+      const d = docs.find((x) => x.source_doc_id === id);
+      const words = d ? ([d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean).join('\n').match(/\p{L}+/gu) ?? [])
+        .map(lowerE).filter((w) => w.startsWith(stem) && w.length - stem.length <= 3) : [];
+      if (!d || !words.length) throw new Error(`pii-rules.json: privateNames entry ${i + 1}: notIn ${id}: ${d ? 'the word is not in this record' : 'record not found'}`);
+      const key = d.doc_type[0] + d.legacy_no;
+      privateExempt.set(key, (privateExempt.get(key) ?? new Set()).add(stem));
+      const kept = notNames.get(key) ?? new Set<string>();
+      words.forEach((w) => kept.add(w));
+      notNames.set(key, kept);
+    }
+  }
   const pii = buildPii({
     notNames,
+    privateExempt,
     texts: docs.flatMap((d) => [d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]),
     protect: protectForPii, placeStems, orgStems: orgAndBrandStems, notNameStems, givenNames, knownInitials, ownHandles: [...config.anonymize.ownHandles],
     rules: piiRules, protectedRanges, namePlaceholder: config.anonymize.mentionReplacement, contactPlaceholder: config.pii.contactPlaceholder,
@@ -524,11 +542,13 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     // a removed word that stands inside a protected phrase there («Руби» in a variety name) is not that name, and neither
     // is a word audited as a non-name in this record
     const audited = notNames.get(d.doc_type[0] + d.legacy_no);
+    const exempt = [...(privateExempt.get(d.doc_type[0] + d.legacy_no) ?? [])];
     const words = new Set<string>();
     for (const s of [d.question, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean) as string[]) {
       const shielded = protectedRanges(s);
       for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
         const w = m[0].toLowerCase().replace(/ё/g, 'е');
+        if (exempt.some((stem) => w.startsWith(stem) && audited?.has(w))) continue;
         if (!excusable(w) || (!audited?.has(w) && !overlaps(shielded, m.index, m.index + m[0].length))) words.add(w);
       }
     }

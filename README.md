@@ -525,7 +525,10 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   in the full-text vector, never in the embedding input. `terms` is not readable by anon.
 - **Personal-data rules** (`scripts/lib/pii.ts`, run by the import adapter, so every re-import keeps them): name pairs,
   vocative single words, sentence openers that are given names or surname-like, initials, nicknames in address position,
-  phone numbers of 9+ digits, e-mails, profile links and foreign @handles are replaced by «[користувач]» / «[контакти]»;
+  phone numbers of 9+ digits (`scripts/lib/phones.ts`: dates, price / size ranges and series and the number in a variety
+  designation are not phones; a number that starts like a phone always is), e-mails, profile links and foreign @handles
+  are replaced by «[користувач]» / «[контакти]»; a private name of the local rules can list records where the same word
+  is something else (`notIn`: record ids; a stale entry stops the import);
   a name found in a record is removed from the rest of that record, and surnames found in pairs are removed everywhere.
   Never redacted: protected phrases (`scripts/lib/protect.ts`: every vocabulary spelling, the source's list of variety /
   rootstock / product names in `sources/vocab/<id>.protected.ts`, and from the local rules `publicPersons` (full names)
