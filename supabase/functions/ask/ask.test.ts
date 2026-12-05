@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { aiConfig } from '../_shared/ai.config.ts';
 import { catalogConfig } from '../_shared/ui-catalog/catalog.config.ts';
 import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schemas.ts';
+import { parseAskResponse } from '../_shared/ui-catalog/validate.ts';
 import { createHandler } from './handler.ts';
 import { parseQuestion } from './parse.ts';
 import { toReservation } from './quota.ts';
@@ -169,4 +170,107 @@ test('the cap counts the question as typed: NFKC lengthening does not turn it in
 test('deno.json maps zod to the same exact version as the root package.json', () => {
   const read = (p: string) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
   assert.equal(read('./deno.json').imports.zod, `npm:zod@${read('../../../package.json').dependencies.zod}`);
+});
+
+/** A backend call that never answers: it ends only when its signal aborts. */
+const hang = (init: RequestInit): Promise<Response> =>
+  new Promise((_resolve, reject) => {
+    const alive = setTimeout(() => reject(new Error('no signal fired')), 5000);
+    init.signal!.addEventListener('abort', () => {
+      clearTimeout(alive);
+      reject(init.signal!.reason);
+    });
+  });
+
+test('deadline: a stuck retrieval ends the request as ai_unavailable, counted, and still logged', async () => {
+  const calls: { name: string; abortedAtStart: boolean }[] = [];
+  const fake = (async (url: unknown, init: RequestInit) => {
+    const name = String(url).split('/rpc/')[1] ?? 'select';
+    calls.push({ name, abortedAtStart: init.signal!.aborted });
+    if (name === 'ask_quota_reserve') {
+      return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' }));
+    }
+    if (name === 'ask_log_add') return new Response(null, { status: 204 });
+    if (init.signal!.aborted) throw init.signal!.reason;
+    return hang(init);
+  }) as typeof fetch;
+  const handler = createHandler(
+    { env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'k', groqKey: '', extraOrigins: [] }, fetch: fake, log: () => {} },
+    { deadlineMs: 50, logTimeoutMs: 1000 },
+  );
+  const started = Date.now();
+  const res = await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question: 'калій' }) }));
+  assert.ok(Date.now() - started < 2000, 'cut by the deadline, not by the 8 s call limit');
+  const b = await read(res);
+  assert.equal(b.status, 'ai_unavailable');
+  assert.equal(b.quota.user_remaining, userPerDay - 1);
+});
+
+test('deadline: a stuck model call is cut too, and the log write has its own limit', async () => {
+  const names: string[] = [];
+  const fake = (async (url: unknown, init: RequestInit) => {
+    const target = String(url);
+    const name = target.includes(':generateContent') ? 'model' : (target.split('/rpc/')[1] ?? 'select');
+    names.push(name);
+    const reply = (x: unknown) => new Response(JSON.stringify(x));
+    if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' });
+    if (name === 'ask_embedding_reserve') return reply('user_limit');
+    if (name === 'search_documents') return reply([{ id: 1 }]);
+    if (name === 'ask_context') {
+      const doc = { id: 1, source_id: 't', source_name: 'Тест', doc_type: 'transcript', question: null, key_facts: 'Підсумок', text_clean: 'Текст', language: 'uk', url: 'https://example.org/v', media_title: null, timestamp_start: null, timestamp_end: null, date: null, date_approx: false, speaker_roles: [], crops: [], content_hash: 'h', neighbor_of: null };
+      return reply({ documents: [doc], disputes: [] });
+    }
+    if (name === 'model' || name === 'ask_log_add') {
+      assert.equal(init.signal!.aborted, false, `${name} starts with time left`);
+      return hang(init);
+    }
+    return reply(name === 'select' ? [] : null);
+  }) as typeof fetch;
+  const logs: Record<string, unknown>[] = [];
+  const handler = createHandler(
+    { env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'k', groqKey: '', extraOrigins: [] }, fetch: fake, log: (e) => logs.push(e) },
+    { deadlineMs: 300, logTimeoutMs: 100 },
+  );
+  const started = Date.now();
+  const b = await read(await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question: 'калій' }) })));
+  assert.ok(Date.now() - started < 3000);
+  assert.equal(b.status, 'ai_unavailable');
+  assert.ok(names.includes('model') && names.includes('ask_log_add'));
+  assert.deepEqual(logs.find((e) => e.ev === 'ask')?.attempts, ['gemini:timeout']);
+  assert.ok(logs.some((e) => e.ev === 'error' && e.kind === 'ai_log'));
+});
+
+test('ALLOWED_ORIGINS: a pasted site address matches its origin; wildcards and non-https entries allow nothing', async () => {
+  const logs: Record<string, unknown>[] = [];
+  const handler = createHandler({
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'k', groqKey: '', extraOrigins: ['https://Owner.github.io/garden-db/', '*', 'https://*.example', 'http://plain.example', 'site.example'] },
+    fetch: (async () => assert.fail('a preflight calls nothing')) as unknown as typeof fetch,
+    log: (e) => logs.push(e),
+  });
+  const preflight = (origin: string) => handler(new Request('https://x/ask', { method: 'OPTIONS', headers: { origin } }));
+  const ok = await preflight('https://owner.github.io');
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://owner.github.io');
+  for (const origin of ['http://plain.example', 'https://a.example', 'https://site.example', 'null']) assert.equal((await preflight(origin)).status, 403);
+  assert.ok(logs.some((e) => e.ev === 'bad_allowed_origin'));
+});
+
+test('server → client: the site’s own validator keeps an answer of the handler exactly as sent', async () => {
+  const record = { id: 11, source_id: 't', source_name: 'Тестове джерело', doc_type: 'transcript', question: null, key_facts: 'Підсумок запису', text_clean: 'Повний текст запису, який не залишає сервер.', language: 'ru', url: 'https://example.org/v?t=10', media_title: 'Відео', timestamp_start: 10, timestamp_end: 20, date: '2024-03-01', date_approx: true, speaker_roles: [], crops: ['sweet_cherry'], content_hash: 'h11', neighbor_of: null };
+  const output = { claims: [{ id: 'c1', text: 'Твердження з джерела.', source_ids: [1], qualifier: null }], blocks: [{ view: 'answer', props: { claim_ids: ['c1'], emphasis: null } }] };
+  const t = setup({
+    backend: {
+      search_documents: () => new Response(JSON.stringify([{ id: 11 }])),
+      ask_context: () => new Response(JSON.stringify({ documents: [record], disputes: [] })),
+      ask_embedding_reserve: () => new Response(JSON.stringify('user_limit')), // full-text only
+      'gemini-3.5-flash-lite:generateContent': () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] })),
+    },
+  });
+  const res = await t.post({ question: 'калій' });
+  const body = await res.text();
+  const shown = parseAskResponse(JSON.parse(body));
+  assert.equal(shown?.status, 'ok');
+  assert.deepEqual(shown, JSON.parse(body));
+  assert.deepEqual(shown.sources.map((x) => [x.id, x.url, x.summary]), [[11, record.url, 'Підсумок запису']]);
+  assert.ok(!body.includes(record.text_clean));
 });
