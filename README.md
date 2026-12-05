@@ -515,12 +515,16 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   phone numbers of 9+ digits, e-mails, profile links and foreign @handles are replaced by «[користувач]» / «[контакти]»;
   a name found in a record is removed from the rest of that record, and surnames found in pairs are removed everywhere.
   Never redacted: protected phrases (`scripts/lib/protect.ts`: every vocabulary spelling, the source's list of variety /
-  rootstock / product names in `sources/vocab/<id>.protected.ts`, and public persons by the full names in
-  `publicPersons` of the local rules; whole words, Cyrillic ones with case endings), the channel author, places and
+  rootstock / product names in `sources/vocab/<id>.protected.ts`, and from the local rules `publicPersons` (full names)
+  and `publicSurnames`; whole words, Cyrillic ones with case endings), the channel author, places and
   brands, and the
   records named in the explicit config rule `recommendedSellers` (sellers the author recommends publicly; their
-  contacts are still redacted). Contacts, handles, the owner's private
-  names and a given name used as a form of address are replaced even inside a protected phrase. Some places and
+  contacts are still redacted). Contacts, handles and the owner's private
+  names and pairs are replaced even inside a protected phrase. A single protected word does not shelter a person: a
+  pair with an unknown word, initials, nicknames, the asker's name and a form of address are still replaced unless a
+  longer phrase, a cue («сорт», «подвой», «препарат») or a list of such names says otherwise (for the asker's name only
+  a longer phrase counts; a word before a comma in running text is not a form of address). Suppressed findings are
+  listed in the local `prepared/pii-shielded.csv`. Some places and
   ordinary words are still over-replaced (open [data-quality] issue). The lists of public and private names are in the LOCAL file
   `data/<source_id>/pii-rules.json` (never committed: **back it up together with `data/`**). An independent scanner
   (`npm run` → `node scripts/pii-scan.ts <id> --rules`) and an oracle (every removed surname must be absent from every

@@ -8,8 +8,8 @@ import config from '../../sources/matsenko-youtube.config.ts';
 import { prepare } from '../import/youtube-csv.ts';
 import { buildProtector } from './protect.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'pii-test-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+const dirs: string[] = [];
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 const headers = (m: Record<string, string | null>) => Object.keys(m).map((h) => h.replace(/^prefix:(.*)$/, '$1 (x)'));
 const cell = (s: string) => `"${s.replace(/"/g, '""')}"`;
@@ -17,58 +17,85 @@ const csv = (h: string[], rows: Record<string, string>[]) =>
   [h.map(cell).join(','), ...rows.map((r) => h.map((k) => cell(r[k] ?? '')).join(','))].join('\n') + '\n';
 
 const video = '[Видео](https://www.youtube.com/watch?v=aaaaaaaaaaa)';
-const answer = (no: string, over: Record<string, string>) => ({
+const answer = (no: string, text: string, asker = '', keyFacts = '') => ({
   '№': no, 'Видео': video, 'Ссылка на ответ': `[o](https://www.youtube.com/watch?v=aaaaaaaaaaa&lc=c${no})`,
-  'Дата ответа (≈)': '≈01.2024', 'Категория': 'Прочее', 'Вопрос': 'Какой сорт посадить в этом году?', ...over,
+  'Дата ответа (≈)': '≈01.2024', 'Категория': 'Прочее', 'Вопрос': 'Какой сорт посадить в этом году?',
+  'Ответ': text, 'Автор вопроса': asker, 'Ключевые факты': keyFacts,
 });
 
-writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }]));
-writeFileSync(join(dir, 'transcripts.csv'), csv(headers(config.columns.transcripts), []));
-writeFileSync(join(dir, 'answers.csv'), csv(headers(config.columns.answers), [
-  answer('9001', { 'Ответ': 'Сорта такие: Royal Tioga, Gala и Лэйт Лори. У Лэйт Лори поздний срок.', 'Ключевые факты': 'Royal Tioga, Gala, Лэйт Лори.' }),
-  answer('9002', { 'Ответ': 'Это видно у Гала Вымышленко и у Галины Вымышленной в саду.' }),
-  answer('9003', { 'Ответ': 'Юстина, спасибо за вопрос. Пишите на test@example.com.' }),
-  answer('9004', { 'Ответ': 'Так считает Квентин Профессорский, а сорт Санбурст ранний.' }),
-  answer('9005', { 'Ответ': 'Привезли Gala Секретнов и Санбурст.', 'Автор вопроса': '@GalaSekretnov' }),
-]));
-writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
-writeFileSync(join(dir, 'pii-rules.json'), JSON.stringify({ publicTokens: [], publicPersons: ['Квентин Профессорский'], privateNames: [{ stem: 'секретнов' }] }));
+const run = (rows: Record<string, string>[], rules: object) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pii-test-'));
+  dirs.push(dir);
+  writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }]));
+  writeFileSync(join(dir, 'transcripts.csv'), csv(headers(config.columns.transcripts), []));
+  writeFileSync(join(dir, 'answers.csv'), csv(headers(config.columns.answers), rows));
+  writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
+  writeFileSync(join(dir, 'pii-rules.json'), JSON.stringify({ publicTokens: [], privateNames: [], ...rules }));
+  return prepare(config, dir, new Set());
+};
 
-const docs = prepare(config, dir, new Set()).docs;
-const doc = (no: string) => docs.find((d) => d.legacy_no === no)!;
+// Variety names, kept. Number -> [answer text, asker handle]
+const KEPT: Record<string, string> = {
+  '9001': 'Сорта такие: Royal Tioga, Gala и Лэйт Лори. У Лэйт Лори поздний срок.',
+  '9002': 'Ранние сорта: Фаралия, Фарбели, Приция.',
+  '9003': 'Не знаю такого сорта, как Керазин!',
+  '9004': 'Это фирма Provedo, Испания.',
+  '9005': 'Так считает Квентин Профессорский, а сорт Санбурст ранний.',
+  '9006': 'Об этом писал Выдуманнов ещё давно.',
+};
+// A person who happens to be spelled like a variety: [answer text, what must be gone, asker handle]
+const GONE: [string, string, RegExp, string?][] = [
+  ['9101', 'Линда, добрый день! Да, Линда, всё верно.', /Линда/, '@ЛиндаВымышленко'],
+  ['9102', 'Скала, здравствуйте! Вам, Скала, отвечу так.', /Скала/, '@ЗоргСкала'],
+  ['9103', 'Как писал выше наш Шалах про полив.', /Шалах/, '@ЗоргШалах'],
+  ['9104', 'Галя, спасибо за вопрос. Это так.', /Галя/],
+  ['9105', 'Всё верно, Стелла! Поливайте.', /Стелла/],
+  ['9106', 'Спасибо, Дроган!', /Дроган/],
+  ['9107', 'Это видно в саду, где работает Линда Вымышленко.', /Линда|Вымышленко/],
+  ['9108', 'Это видно в саду, где работает Зорг Скала.', /Зорг|Скала/],
+  ['9109', 'Это видно у Гала Вымышленко и у Галины Вымышленной в саду.', /Гала|Вымышлен|Галин/],
+  ['9110', 'Так делает Скала И.П. у себя.', /Скала|И\.П\./],
+  ['9111', 'Да. Юстина. Поливайте.', /Юстина/],
+  ['9112', 'Бампер_1985, поливайте.', /Бампер/],
+  ['9113', 'zorg stella! Поливайте чаще.', /zorg|stella/],
+  ['9114', 'Это видно в саду, где работает Стелла Секретова.', /Стелла|Секретова/],
+  ['9115', 'Юстина, спасибо за вопрос. Пишите на test@example.com.', /Юстина|example\.com/],
+  ['9116', 'Привезли Gala Секретнов и Санбурст.', /Секретнов/, '@GalaSekretnov'],
+];
 
-test('vocabulary and listed variety names are never replaced, in any text field', () => {
-  const d = doc('9001');
-  assert.equal(d.text_clean, 'Сорта такие: Royal Tioga, Gala и Лэйт Лори. У Лэйт Лори поздний срок.');
-  assert.equal(d.key_facts, 'Royal Tioga, Gala, Лэйт Лори.');
+const result = run(
+  [
+    ...Object.entries(KEPT).map(([no, text]) => answer(no, text, '', no === '9001' ? 'Royal Tioga, Gala, Лэйт Лори.' : '')),
+    ...GONE.map(([no, text, , asker]) => answer(no, text, asker)),
+  ],
+  { publicPersons: ['Квентин Профессорский'], publicSurnames: ['Выдуманнов'], privateNames: [{ stem: 'секретнов' }], privatePairs: ['стелла секретова'] },
+);
+const doc = (no: string) => result.docs.find((d) => d.legacy_no === no)!;
+
+test('vocabulary names, listed names and public persons are kept', () => {
+  for (const [no, text] of Object.entries(KEPT)) assert.equal(doc(no).text_clean, text, no);
+  assert.equal(doc('9001').key_facts, 'Royal Tioga, Gala, Лэйт Лори.');
 });
 
-test('a name next to a variety name is still removed, and a longer name is not mistaken for the variety', () => {
-  const t = doc('9002').text_clean;
-  assert.doesNotMatch(t, /Вымышлен|Галин/);
-  assert.match(t, /Гала \[користувач\]/);
+test('a person spelled like a variety is still removed', () => {
+  for (const [no, , gone] of GONE) assert.doesNotMatch(doc(no).text_clean, gone, no);
+  assert.match(doc('9116').text_clean, /Санбурст/);
+  assert.equal(result.report.pii.oracle.occurrences_still_present, 0);
 });
 
-test('a given name used as a form of address stays removed even if a variety is spelled the same; contacts too', () => {
-  assert.doesNotMatch(doc('9003').text_clean, /Юстина|example\.com/);
+test('what a protected phrase suppressed is listed for the owner', () => {
+  assert.ok(result.piiShielded.some((s) => s.record === 'a9002'));
 });
 
-test('public persons listed by full name are kept', () => {
-  assert.match(doc('9004').text_clean, /Квентин Профессорский/);
-  assert.match(doc('9004').text_clean, /Санбурст/);
-});
-
-test("the asker's name and the owner's private names go, the variety stays", () => {
-  const t = doc('9005').text_clean;
-  assert.doesNotMatch(t, /Секретнов/);
-  assert.match(t, /Gala/);
-  assert.match(t, /Санбурст/);
+test('a one-word entry in publicPersons stops the run', () => {
+  assert.throws(() => run([answer('9201', 'Поливайте.')], { publicPersons: ['Выдуманнов'] }), /publicSurnames/);
 });
 
 test('matching is by whole words with case endings only', () => {
-  const ranges = buildProtector(['Гала', 'Royal Tioga']);
+  const ranges = buildProtector(['Гала', 'Санбурст', 'Royal Tioga', 'Фриц Цан', 'И. Выдуманнов']);
   const hit = (s: string) => ranges(s).map(([a, b]) => s.slice(a, b));
-  assert.deepEqual(hit('Гала, Галу, Галой'), ['Гала', 'Галу', 'Галой']);
-  assert.deepEqual(hit('Галина Галанов Галаxy'), []);
-  assert.deepEqual(hit('royal tioga; Royal. Tioga; Royal, Tioga; Royal Tiogas'), ['royal tioga', 'Royal. Tioga']);
+  assert.deepEqual(hit('Санбурста, Санбурстом'), ['Санбурста', 'Санбурстом']);
+  assert.deepEqual(hit('Гала Галя Галу Галина Санбурстов'), ['Гала']); // a 3-letter stem takes no endings on its own
+  assert.deepEqual(hit('у Фрица Цана'), ['Фрица Цана']);
+  assert.deepEqual(hit('royal tioga; Royal. Tioga; Royal, Tioga; Royal Tiogas; И.Выдуманнов'), ['royal tioga', 'И.Выдуманнов']);
 });

@@ -54,6 +54,10 @@ const keptByTok = new Map<string, { n: number; ex: any }>();
 for (const k of (result.piiKeptOpeners ?? []) as any[]) { const key = k.token.toLowerCase(); const e = keptByTok.get(key) ?? { n: 0, ex: k }; e.n++; keptByTok.set(key, e); }
 writeFileSync(join(out, 'pii-openers-kept.csv'), '\ufeff' + ['token,occurrences,example_record,example_field,example_context  (OPTIONAL audit: rare words that open a sentence, kept as ordinary words)',
   ...[...keptByTok].sort((a, b) => b[1].n - a[1].n).map(([t, e]) => [qq(t), e.n, e.ex.record, e.ex.field, qq(e.ex.context)].join(','))].join('\n') + '\n');
+// LOCAL ONLY: name findings a protected phrase suppressed or trimmed, one row per (record, token), for the owner's audit
+const shielded = new Map<string, any>(((result.piiShielded ?? []) as any[]).map((r) => [r.record + '|' + r.token, r]));
+writeFileSync(join(out, 'pii-shielded.csv'), '\ufeff' + ['record,field,kind,token,context,reason',
+  ...[...shielded.values()].map((r) => [r.record, r.field, r.kind, qq(r.token), qq(r.context), qq(r.reason)].join(','))].join('\n') + '\n');
 // LOCAL ONLY: every name token removed or listed in the owner's rules (used to prove none is in a commit or a public field)
 writeFileSync(join(out, 'pii-oracle-tokens.txt'), [...new Set((result.piiOracle ?? []) as string[])].sort().join('\n') + '\n');
 writeFileSync(join(out, 'pii-redacted-tokens.txt'), [...new Set((result.piiTokens ?? []) as string[])].filter((t) => t.length >= 3).sort().join('\n') + '\n');

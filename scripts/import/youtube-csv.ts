@@ -10,7 +10,7 @@ import {
 import { synonymsSeed, type SynonymSeed } from '../../sources/vocab/synonyms.seed.ts';
 import { givenNames, knownInitials, notNameStems, orgAndBrandStems, placeStems } from '../../sources/vocab/pii-allow.ts';
 import { buildPii, newPiiLog, type PiiRules } from '../lib/pii.ts';
-import { buildProtector, overlaps } from '../lib/protect.ts';
+import { buildProtector, isShielded, overlaps } from '../lib/protect.ts';
 
 type Config = typeof import('../../sources/matsenko-youtube.config.ts').default;
 
@@ -205,12 +205,16 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // personal-data rules of the owner (LOCAL file: lists of public and private names)
   const rulesPath = join(dataDir, 'pii-rules.json');
   const piiRules: PiiRules = existsSync(rulesPath) ? JSON.parse(readFileSync(rulesPath, 'utf8')) : { publicTokens: [], privateNames: [] };
-  // never names: every vocabulary spelling, the source's list of variety / product names, public persons by FULL name
-  // (single publicTokens are not protected here: «Александр <surname>» may be a private person)
+  // never names: every vocabulary spelling, the source's list of variety / product names, public persons by FULL name,
+  // surnames listed as public on their own (single publicTokens are not protected here: they may be given names)
+  for (const p of piiRules.publicPersons ?? []) {
+    if ((p.match(/\p{L}+/gu)?.length ?? 0) < 2) throw new Error(`pii-rules.json: publicPersons needs full names; a single word belongs to publicSurnames (entry ${(piiRules.publicPersons ?? []).indexOf(p) + 1})`);
+  }
   const protectedRanges = buildProtector([
     ...[...synonymsSeed, ...extraSynonyms].flatMap((s) => [s.canonical, ...s.variants]),
     ...config.pii.protectedNames,
     ...(piiRules.publicPersons ?? []),
+    ...(piiRules.publicSurnames ?? []),
   ]);
   const nameScrub = { openings: 0, midReplacements: 0, repliesTouched: 0, nameLikeOpenings: 0 };
   const namesReview: { no: string; phrase: string }[] = []; // LOCAL file only (contains real text)
@@ -255,9 +259,9 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     const nl = textOriginal.match(/^\s*(\p{L}[\p{L}'’-]{2,}(?:\s+\p{L}[\p{L}'’-]{2,}){1,2})\s*[!?.,:;]+\s*/u);
     if (nl) {
       const words = nl[1].split(/\s+/);
-      // an opening that holds a protected phrase is left to the word rules below, which cut that phrase out
+      // only an opening made of protected phrases and nothing else is kept for them
       const at = nl[0].indexOf(nl[1]);
-      const nameLike = !overlaps(protectedRanges(textOriginal), at, at + nl[1].length) &&
+      const nameLike = !isShielded(protectedRanges(textOriginal), textOriginal, at, nl[1].length) &&
         words.every((w) => /^\p{Lu}/u.test(w) || /^[a-z'’-]+$/.test(w)) &&
         !words.some((w) => GREETINGS.test(w) || protectWords.has(w.toLowerCase().replace(/ё/g, 'е'))) &&
         !(config.anonymize.keepOpenings as readonly string[]).includes(nl[1]);
@@ -659,6 +663,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   });
 
   (report as any).pii = {
+    shielded_findings: new Set(piiLog.shielded.map((k) => k.record + '|' + k.token.toLowerCase())).size, // pii-shielded.csv (local)
     kept_rare_sentence_openers: new Set(piiLog.keptOpeners.map((k) => k.record + '|' + k.token.toLowerCase())).size,
     redacted_by_kind: piiLog.redacted, tokens_removed: piiLog.redactedTokens.size, leftovers_for_owner: piiLeftovers.length,
     oracle: { tokens_checked: oracleTokens.size, occurrences_still_present: oracleRemaining, records: oracleDocs.size, remaining: oracleList },
@@ -666,7 +671,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     recommended_seller_records: [...sellerRecords],
     private_rules_loaded: piiRules.privateNames.length, public_tokens_loaded: piiRules.publicTokens.length,
   };
-  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners, piiTokens: [...piiLog.redactedTokens, ...piiRules.publicTokens, ...piiRules.privateNames.map((p) => p.stem)], piiOracle: [...oracleTokens] };
+  return { source: { id, ...config.source }, videos, docs, disputes, report, namesReview, piiLeftovers, piiKeptOpeners: piiLog.keptOpeners, piiShielded: piiLog.shielded, piiTokens: [...piiLog.redactedTokens, ...piiRules.publicTokens, ...piiRules.privateNames.map((p) => p.stem)], piiOracle: [...oracleTokens] };
 }
 
 /** Hashes of documents of OTHER prepared sources, for cross-source duplicate detection. */

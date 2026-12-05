@@ -12,7 +12,7 @@
 //      redacted pairs that recur across records and may be public experts).
 // No personal name is ever written by this module into a committed file: rules come from data/<id>/pii-rules.json.
 
-import { outside, overlaps, type Range } from './protect.ts';
+import { outside, overlaps, phrases, type Range } from './protect.ts';
 
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 // a hyphen belongs to a word only BETWEEN letters ("Иванов-Петров"), never trailing ("Иван-", "Иван--")
@@ -20,7 +20,8 @@ const WORD = /\p{L}[\p{L}'’]*(?:-\p{L}[\p{L}'’]*)*/gu;
 
 export interface PiiRules {
   publicTokens: string[];
-  publicPersons?: string[]; // full names of public persons, in every script they appear in
+  publicPersons?: string[]; // FULL names (2+ words) of public persons, in every script they appear in
+  publicSurnames?: string[]; // surnames the owner made public that stand alone in the data
   publicPairs?: string[]; // exact pairs to keep ("сен сей")
   publicInitials?: string[]; // letters only, lower case ("ав")
   privatePairs?: string[]; // pairs the owner confirmed as private (redacted; not flagged as "public expert?")
@@ -46,12 +47,17 @@ export interface PiiLog {
   redactedTokens: Set<string>; // normalized tokens that were removed (for the oracle check)
   leftovers: Leftover[];
   keptOpeners: Leftover[]; // rare capitalized sentence openers kept as ordinary words (optional audit list)
+  shielded: Leftover[]; // name findings a protected phrase suppressed or trimmed (audit list for the owner)
   pairRecords: Map<string, { records: Set<string>; first: Leftover }>; // redacted pairs, to flag recurring ones
 }
-export const newPiiLog = (): PiiLog => ({ redacted: {}, redactedTokens: new Set(), leftovers: [], keptOpeners: [], pairRecords: new Map() });
+export const newPiiLog = (): PiiLog => ({ redacted: {}, redactedTokens: new Set(), leftovers: [], keptOpeners: [], shielded: [], pairRecords: new Map() });
 
 interface Span { s: number; e: number; rep: string; kind: string; token: string }
 const SHIELDABLE = ['name_pair', 'name_single_address', 'name_single_start', 'nickname', 'initials'];
+// words that say the next word is a thing, and forms of address that say it is a person
+const THING_CUE = /(?<!\p{L})(сорт\p{L}*|подво\p{L}*|подщеп\p{L}*|п[іi]дщеп\p{L}*|препарат\p{L}*|фунгицид\p{L}*|инсектицид\p{L}*|клон\p{L}*)(\s*,?\s+(як|как|не))?\s*[:«"“—–-]?\s*$/iu;
+const LIST_JOINT = /^(\s*,\s*|\s+(и|і|та)\s+)$/u;
+const GREETING = /(здравствуй\p{L}*|добрый|доброго|привет|вітаю|спасибо|дякую|коллега|колега|уважаем\p{L}*|шановн\p{L}*|пане?)[\s,!]*$/iu;
 
 export function buildPii(o: PiiOptions) {
   const lowerFreq = new Map<string, number>();
@@ -84,6 +90,7 @@ export function buildPii(o: PiiOptions) {
     o.protect.has(n) || startsWithAny(n, o.placeStems) || startsWithAny(n, o.orgStems) || startsWithAny(n, o.notNameStems) || isPublicToken(n);
   // a capitalized given name stays a candidate even when its stem looks like an ordinary word ("Максим" ~ "максимально")
   const isCandidate = (w: string) => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !isKnownNonPrivate(norm(w)) && (isGivenName(norm(w)) || !isCommonWord(w));
+  const privatePairs = (o.rules.privatePairs ?? []).map(norm);
   const privateHit = (n: string) => o.rules.privateNames.find((p) => n.startsWith(norm(p.stem)) && n.length - norm(p.stem).length <= 3);
 
   // address position (a vocative): followed by "!" / "," / ":", right after a greeting or title, or the last word of the
@@ -95,6 +102,39 @@ export function buildPii(o: PiiOptions) {
       /(здравствуй|добрый|доброго|привет|вітаю|коллега|колега|уважаем|шановн|господин|пане?|друг)\W*$/iu.test(before) ||
       (/^\s*[.!?…]*\s*$/u.test(after) && /[,—–-]\s*$/u.test(before));
   };
+
+  /** What is still replaced of a name finding that touches a protected phrase: the finding itself, parts of it, or nothing. */
+  function unshield(text: string, sp: Span, shielded: Range[]): Span[] {
+    if (privatePairs.some((p) => norm(sp.token).includes(p))) return [sp];
+    const hits = shielded.filter((r) => overlaps([r], sp.s, sp.e));
+    const covered = (list: readonly Range[]) => list.some(([a, b]) => a <= sp.s && b >= sp.e);
+    // initials and nicknames: only a longer phrase that holds all of it («С. А. <surname>», «смс-280»)
+    if (sp.kind === 'initials' || sp.kind === 'nickname') return covered(phrases(shielded)) ? [] : [sp];
+    const thing = ([a]: Range) => THING_CUE.test(text.slice(Math.max(0, a - 24), a));
+    if (sp.kind === 'name_pair') {
+      const unknown = outside(hits, text, sp.s, sp.e)
+        .map(([s, e]) => ({ ...sp, s, e, token: text.slice(s, e) })).filter((part) => !isKnownNonPrivate(norm(part.token)));
+      if (!unknown.length) return [];
+      // a single protected word next to an unknown one is as likely a person: the pair goes as a whole
+      if (!hits.every((h) => (h[2] ?? 1) >= 2 || thing(h))) return [sp];
+      return unknown;
+    }
+    if (!covered(shielded)) return [sp];
+    if (covered(phrases(shielded)) || thing(hits[0])) return [];
+    // an item of a list of names of things: a neighbour across a comma or «и» is protected too (and is not a given name)
+    const listed = shielded.some(([a, b]) => !isGivenName(norm(text.slice(a, b))) &&
+      ((b <= sp.s && LIST_JOINT.test(text.slice(b, sp.s))) || (a >= sp.e && LIST_JOINT.test(text.slice(sp.e, a)))));
+    if (sp.kind === 'name_single_start') return isGivenName(norm(sp.token)) && !listed ? [sp] : [];
+    const before = text.slice(Math.max(0, sp.s - 24), sp.s);
+    const after = text.slice(sp.e);
+    if (GREETING.test(before)) return [sp];
+    if (listed) return [];
+    // a real form of address: «…, Name!», «Name, …» opening a sentence, «…, Name, …», «…, Name.» at the end. A word
+    // that merely precedes a comma or colon in running text («фирмы Name, Spain») is not one.
+    const vocative = /^s?!/u.test(after) || (isSentenceStart(text, sp.s) && /^s?[,:]/u.test(after)) ||
+      (/[,—–]s*$/u.test(before) && /^s*([,:]|[.!?…]*s*$)/u.test(after));
+    return vocative || isGivenName(norm(sp.token)) ? [sp] : [];
+  }
 
   function scrub(text: string, field: string, record: string, log: PiiLog, recToks?: Set<string>, keepNames = false): string {
     if (!text) return text;
@@ -164,6 +204,7 @@ export function buildPii(o: PiiOptions) {
     for (const m of text.matchAll(/(?<![\p{L}\d])\p{L}{3,}[_.-]?\d{2,}(?![\p{L}\d])|(?<![\p{L}\d])\p{L}{2,}_\p{L}{2,}(?![\p{L}\d])/gu)) {
       const n = norm(m[0]).replace(/[^\p{L}\p{N}]/gu, '');
       if (o.protect.has(norm(m[0])) || o.protect.has(n) || /^(sms|vsl|gisela|colt|early|gf|mm|kg|cm)/i.test(n)) continue;
+      if (/^\s?%/u.test(text.slice(m.index! + m[0].length))) continue; // «<word>-28%» is a share, not a nickname
       if (text[m.index! - 1] === '@' || isAddress(text, m.index!, m[0].length)) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'nickname', token: m[0] });
     }
     if (keepNames) { // explicit config rule (author-recommended sellers): names stay, contacts/phones/handles are still removed
@@ -172,15 +213,15 @@ export function buildPii(o: PiiOptions) {
       for (let k = spans.length - 1; k >= 0; k--) if (NAME_KINDS.includes(spans[k].kind)) spans.splice(k, 1);
       if (before !== spans.length) log.redacted['kept_by_recommended_seller_rule'] = (log.redacted['kept_by_recommended_seller_rule'] ?? 0) + (before - spans.length);
     }
-    // protected phrases are not names: only what lies outside them is still replaced. Not for contacts, handles, the
-    // owner's private names, or a given name used as a form of address (a person may be called like a variety).
+    // protected phrases are not names. A person may be called like a variety, so see `unshield` for how much a hit
+    // is allowed to suppress. Never for contacts, handles or the owner's private names.
     const shielded = o.protectedRanges?.(text) ?? [];
     if (shielded.length) {
       const next = spans.flatMap((sp): Span[] => {
         if (!SHIELDABLE.includes(sp.kind) || !overlaps(shielded, sp.s, sp.e)) return [sp];
-        if (sp.kind === 'name_single_address' && isGivenName(norm(sp.token))) return [sp];
-        return outside(shielded, text, sp.s, sp.e).map(([s, e]) => ({ ...sp, s, e, token: text.slice(s, e) }))
-          .filter((part) => !isKnownNonPrivate(norm(part.token)));
+        const parts = unshield(text, sp, shielded);
+        if (parts.length !== 1 || parts[0] !== sp) log.shielded.push({ record, field, kind: sp.kind, token: sp.token, context: ctx(sp.s, sp.e - sp.s), reason: parts.length ? 'trimmed by a protected phrase' : 'kept: protected phrase' });
+        return parts;
       });
       spans.length = 0;
       spans.push(...next);
@@ -214,7 +255,9 @@ export function buildPii(o: PiiOptions) {
   function propagate(text: string, toks: ReadonlySet<string>, log: PiiLog, kind = 'propagated'): string {
     if (!text || !toks.size) return text;
     const list = [...toks];
-    const shielded = o.protectedRanges?.(text) ?? [];
+    // within the record that identified the name only a longer phrase shelters it; elsewhere any protected word does
+    const all = o.protectedRanges?.(text) ?? [];
+    const shielded = kind === 'propagated' ? phrases(all) : all;
     // test every hyphen-separated part of a word on its own ("<имя>-слово" must not hide the name)
     return text.replace(WORD, (w: string, at: number) => {
       let offset = at;

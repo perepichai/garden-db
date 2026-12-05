@@ -3,7 +3,7 @@
 // Matching is by whole words: Latin words exactly, Cyrillic words with a closed list of case endings. A prefix match
 // would not do: «Гала» (a variety) must not shelter «Галина» (a person).
 
-export type Range = [start: number, end: number];
+export type Range = [start: number, end: number, words?: number];
 
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu;
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
@@ -22,7 +22,9 @@ const pattern = (word: string): Pattern => {
   return { exact, stem: stem.length >= 3 ? stem : null };
 };
 
-const matches = (p: Pattern, w: string) => w === p.exact || (p.stem !== null && w.startsWith(p.stem) && ENDINGS.has(w.slice(p.stem.length)));
+// A stem of 3 letters is too short to take endings on its own («Гала» would shelter «Галя»): only inside a longer phrase.
+const matches = (p: Pattern, w: string, alone: boolean) =>
+  w === p.exact || (p.stem !== null && (!alone || p.stem.length >= 4) && w.startsWith(p.stem) && ENDINGS.has(w.slice(p.stem.length)));
 
 export function buildProtector(phrases: Iterable<string>) {
   const list: Pattern[][] = [];
@@ -35,7 +37,7 @@ export function buildProtector(phrases: Iterable<string>) {
     if (!seen.has(key)) { seen.add(key); list.push(words.map(pattern)); }
   }
 
-  /** Character ranges of `text` covered by a protected phrase (words joined only by spaces, hyphens or dots). */
+  /** Ranges of `text` covered by a protected phrase, with its word count (words joined by spaces or hyphens; a dot only after an initial). */
   return function ranges(text: string): Range[] {
     const words = [...text.matchAll(WORD)].map((m) => ({ n: norm(m[0]), s: m.index!, e: m.index! + m[0].length }));
     const out: Range[] = [];
@@ -43,8 +45,9 @@ export function buildProtector(phrases: Iterable<string>) {
       for (const p of list) {
         if (i + p.length > words.length) continue;
         const ok = p.every((part, k) =>
-          matches(part, words[i + k].n) && (k === 0 || /^[\s\-–.]{1,3}$/u.test(text.slice(words[i + k - 1].e, words[i + k].s))));
-        if (ok) out.push([words[i].s, words[i + p.length - 1].e]);
+          matches(part, words[i + k].n, p.length === 1) &&
+          (k === 0 || (words[i + k - 1].n.length === 1 ? /^[\s.]{0,3}$/u : /^[\s\-–]{1,3}$/u).test(text.slice(words[i + k - 1].e, words[i + k].s))));
+        if (ok) out.push([words[i].s, words[i + p.length - 1].e, p.length]);
       }
     }
     return out;
@@ -52,6 +55,9 @@ export function buildProtector(phrases: Iterable<string>) {
 }
 
 export const overlaps = (ranges: readonly Range[], s: number, e: number) => ranges.some(([a, b]) => a < e && b > s);
+
+/** Only the phrases of two or more words: a single word is too weak to outweigh evidence that a person is meant. */
+export const phrases = (ranges: readonly Range[]) => ranges.filter((r) => (r[2] ?? 1) >= 2);
 
 /** The whole phrase at [at, at + length) is protected: nothing in it is left outside the ranges. */
 export const isShielded = (ranges: readonly Range[], text: string, at: number, length: number) =>
