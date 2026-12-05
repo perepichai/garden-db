@@ -525,10 +525,12 @@ success. GitHub disables scheduled workflows after 60 days without repository ac
   in the full-text vector, never in the embedding input. `terms` is not readable by anon.
 - **Personal-data rules** (`scripts/lib/pii.ts`, run by the import adapter, so every re-import keeps them): name pairs,
   vocative single words, sentence openers that are given names or surname-like, initials, nicknames in address position,
-  phone numbers of 9+ digits (`scripts/lib/phones.ts`: dates, price / size ranges and series and the number in a variety
-  designation are not phones; a number that starts like a phone always is), e-mails, profile links and foreign @handles
+  phone numbers of 9+ digits (`scripts/lib/phones.ts`: a digit group is excused only when the whole of it reads as dates
+  (possibly after one short number, as in a designation), a rising range of round amounts or an evenly stepped series of
+  sizes; the usual Ukrainian and `+380` / `+7` spellings are found even next to such things), e-mails, profile links and foreign @handles
   are replaced by «[користувач]» / «[контакти]»; a private name of the local rules can list records where the same word
-  is something else (`notIn`: record ids; a stale entry stops the import);
+  is something else (`notIn`: record ids; a stale entry, or a record where the rules also remove that word as part of a
+  name, stops the import; the owner's `pii-oracle.txt` list is never excused);
   a name found in a record is removed from the rest of that record, and surnames found in pairs are removed everywhere.
   Never redacted: protected phrases (`scripts/lib/protect.ts`: every vocabulary spelling, the source's list of variety /
   rootstock / product names in `sources/vocab/<id>.protected.ts`, and from the local rules `publicPersons` (full names)

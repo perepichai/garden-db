@@ -120,7 +120,8 @@ for (const it of items) {
   }
   // private names from the owner's local rules (must be 0 after the rules)
   if (withRules) for (const w of t.matchAll(WORD)) {
-    const hit = rules.privateNames.find((p: { stem: string }) => norm(w[0]).startsWith(norm(p.stem)) && norm(w[0]).length - norm(p.stem).length <= 3);
+    const hit = rules.privateNames.find((p: { stem: string; notIn?: string[] }) => !p.notIn?.includes(it.sdi) &&
+      norm(w[0]).startsWith(norm(p.stem)) && norm(w[0]).length - norm(p.stem).length <= 3);
     if (hit) add(it, 'private_name_left', '[private]', w.index!, 'redact', false);
   }
   // contacts

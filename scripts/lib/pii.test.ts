@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import config from '../../sources/matsenko-youtube.config.ts';
 import { prepare } from '../import/youtube-csv.ts';
-import { findPhones } from './phones.ts';
 import { buildProtector } from './protect.ts';
 
 const dirs: string[] = [];
@@ -24,7 +23,7 @@ const answer = (no: string, text: string, asker = '', keyFacts = '') => ({
   'Ответ': text, 'Автор вопроса': asker, 'Ключевые факты': keyFacts,
 });
 
-const run = (rows: Record<string, string>[], rules: object, notNames: object[] = []) => {
+const run = (rows: Record<string, string>[], rules: object, notNames: object[] = [], ownerList?: string) => {
   const dir = mkdtempSync(join(tmpdir(), 'pii-test-'));
   dirs.push(dir);
   writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }]));
@@ -33,6 +32,7 @@ const run = (rows: Record<string, string>[], rules: object, notNames: object[] =
   writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
   writeFileSync(join(dir, 'keyfacts-corrections.json'), '{"corrections":[]}');
   writeFileSync(join(dir, 'pii-rules.json'), JSON.stringify({ publicTokens: [], privateNames: [], ...rules }));
+  if (ownerList) writeFileSync(join(dir, 'pii-oracle.txt'), ownerList);
   return prepare({ ...config, pii: { ...config.pii, notNames } } as unknown as typeof config, dir, new Set());
 };
 
@@ -160,12 +160,12 @@ test('matching is by whole words with case endings only', () => {
 
 // Digit groups that are NOT phones: dates, S-allele strings, variety designations, price / size ranges.
 const NOT_PHONES = [
-  'Это Рита ( S5 - S 22 ) 12.05. -22. 05. Дальше.',
-  'У нас Рита созревает 3 -8 .06. , а SMS -280 - 18 -25.05. , в зависимости от погоды.',
-  'Fertard ( France ) - 12- 20.07. , Final - 121 - 25 - 30.07. ( Germany ) поздний.',
-  'Семинар в г . Львов 27-28 . 01 2022 г. Приходите.',
-  'Final - 121 - 125 - 130 по размеру.',
-  'Цена 25 000 - 30 000 грн за гектар, или 100000-150000.',
+  'Это сорт ( S3 - S 12 ) 10.06. -18. 06. Дальше.',
+  'Он созревает 2 -7 .06. , а SMS -150 - 14 -21.06. , по погоде.',
+  'Другой - 10- 15.07. , Final - 140 - 15 - 20.08. поздний.',
+  'Встреча 14-15 . 02 2030 г. Приходите.',
+  'Цена 25 000 - 30 000 грн, или 100000-150000, или 150 000 - 200 000 грн.',
+  'Бюджет 250 000-300 000 и 12 500 - 15 000.',
   'Калибр 26 - 28 - 30 - 32 - 34 мм.',
 ];
 // made-up numbers in the usual spellings -> what must be left of the text around them
@@ -181,6 +181,21 @@ const PHONES: [string, RegExp][] = [
   ['Звоните 12.05 067 000 00 00.', /000 00/],
   ['Моб - 067 - 000 - 00 - 00.', /000 - 00/],
   ['SMS - 0670000000.', /0000000/],
+  ['SMS - 8 900 000 00 00.', /000 00/],
+  ['Heart - 67 000 00 00.', /000 00/],
+  ['Лапинс - 912 000 00 00.', /000 00/],
+  ['Звоните 12.05 67 000 00 00.', /000 00/],
+  ['Номер 67 000.12.05.', /000\.12/],
+  ['Номер 7-912-000-12.05.', /912-000/],
+  ['Номер 8 (495) 000-12.05.', /000-12/],
+  ['Номер 0 67 000 12.05.', /000 12/],
+  ['Номер 93 123-4567.', /123-4567/],
+  ['Номер 67 000-1111.', /000-1111/],
+  ['Номер 50 123 - 45 678.', /45 678/],
+  ['Номер 912-933-944.', /933-944/],
+  ['Было 12.05.2024 067 000 00 00.', /000 00/],
+  ['Было 12.05 - 20.05 067 000 00 00.', /000 00/],
+  ['Было 12.05.24 050 000 00 00.', /000 00/],
 ];
 
 test('dates, S-alleles, variety designations and price or size ranges are not phones', () => {
@@ -192,7 +207,8 @@ test('dates, S-alleles, variety designations and price or size ranges are not ph
 });
 
 test('a date in front of a phone number stays', () => {
-  assert.deepEqual(findPhones('с 12.05 067 000 00 00').map((p) => p.token), ['067 000 00 00']);
+  const r = run([answer('9790', 'Звоните с 12.05 067 000 00 00 утром.')], {});
+  assert.match(r.docs[0].text_clean, /с 12\.05 \[контакти\] утром/);
 });
 
 test('a private name does not apply in the records its notIn lists, and nowhere else', () => {
@@ -211,6 +227,9 @@ test('a private name does not apply in the records its notIn lists, and nowhere 
   assert.doesNotMatch(doc('9803').text_clean, /Тестсек/);
   assert.doesNotMatch(doc('9804').text_clean, /Тестсек/); // removed elsewhere = removed everywhere not listed
   assert.equal(r.report.pii.oracle.occurrences_still_present, 0);
+  // the owner's own list is never excused: the kept brand is then reported
+  assert.ok(run(rows.slice(0, 2), rules(['c9801', 'c9802']), [], 'тестсек').report.pii.oracle.occurrences_still_present > 0);
   assert.throws(() => run(rows, rules(['c9999'])), /record not found/);
   assert.throws(() => run([...rows, answer('9805', 'Поливайте.')], rules(['c9805'])), /not in this record/);
+  assert.throws(() => run([answer('9806', 'Это пишет Зорг Тестсек из сада. Потом пришел тот Тестсек с грушами.')], rules(['c9806'])), /also removed as part of a name/);
 });

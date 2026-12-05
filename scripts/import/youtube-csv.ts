@@ -464,15 +464,19 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
   // the owner's private names do not apply in the records listed in their `notIn` (LOCAL rules file). Every entry must
   // still point at a record that holds the word: a stale one stops the run instead of silently changing what is removed.
   const privateExempt = new Map<string, Set<string>>();
+  const exemptWords = new Map<string, number>(); // `record|stem` -> occurrences before the rules ran
+  const stemWords = (d: (typeof docs)[number], stem: string) =>
+    ([d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean).join('\n').match(/\p{L}+/gu) ?? [])
+      .map(lowerE).filter((w) => w.startsWith(stem) && w.length - stem.length <= 3);
   for (const [i, p] of piiRules.privateNames.entries()) {
     const stem = lowerE(p.stem);
     for (const id of p.notIn ?? []) {
       const d = docs.find((x) => x.source_doc_id === id);
-      const words = d ? ([d.question, d.text_original, d.text_clean, d.key_facts, d.context, ...d.terms].filter(Boolean).join('\n').match(/\p{L}+/gu) ?? [])
-        .map(lowerE).filter((w) => w.startsWith(stem) && w.length - stem.length <= 3) : [];
+      const words = d ? stemWords(d, stem) : [];
       if (!d || !words.length) throw new Error(`pii-rules.json: privateNames entry ${i + 1}: notIn ${id}: ${d ? 'the word is not in this record' : 'record not found'}`);
       const key = d.doc_type[0] + d.legacy_no;
       privateExempt.set(key, (privateExempt.get(key) ?? new Set()).add(stem));
+      exemptWords.set(`${key}|${stem}`, words.length);
       const kept = notNames.get(key) ?? new Set<string>();
       words.forEach((w) => kept.add(w));
       notNames.set(key, kept);
@@ -519,6 +523,13 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
     d.text_clean = clean(d.text_clean);
     d.content_hash = sha256([d.doc_type, d.question ?? '', d.text_original].join('\u0001'));
   }
+  // an exempt record must keep every occurrence: if any rule removed one, the word is (also) a name there and the
+  // others must not stay behind the exemption
+  for (const [at, before] of exemptWords) {
+    const [key, stem] = at.split('|');
+    const d = docs.find((x) => x.doc_type[0] + x.legacy_no === key)!;
+    if (stemWords(d, stem).length < before) throw new Error(`pii-rules.json: notIn ${d.source_doc_id}: the word is also removed as part of a name in this record`);
+  }
   // the same finding appears in text_original AND text_clean: one row per (record, kind, token)
   const seenLeft = new Set<string>();
   const piiLeftovers = piiLog.leftovers.filter((l) => { const k = l.record + '|' + l.kind + '|' + l.token; if (seenLeft.has(k)) return false; seenLeft.add(k); return true; });
@@ -548,7 +559,7 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
       const shielded = protectedRanges(s);
       for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
         const w = m[0].toLowerCase().replace(/ё/g, 'е');
-        if (exempt.some((stem) => w.startsWith(stem) && audited?.has(w))) continue;
+        if (!ownerTokens.has(w) && audited?.has(w) && exempt.some((stem) => w.startsWith(stem))) continue;
         if (!excusable(w) || (!audited?.has(w) && !overlaps(shielded, m.index, m.index + m[0].length))) words.add(w);
       }
     }

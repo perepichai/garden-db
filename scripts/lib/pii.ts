@@ -157,8 +157,8 @@ export function buildPii(o: PiiOptions) {
     for (const m of text.matchAll(/(?<![\w])@[\p{L}\p{N}_.-]+/gu)) {
       if (!own.includes(norm(m[0]).replace(/[.\-]+$/, ''))) spans.push({ s: m.index!, e: m.index! + m[0].length, rep: o.namePlaceholder, kind: 'handle', token: m[0] });
     }
-    // phones with separators (./phones.ts: dates, ranges, sizes and designations are not phones)
-    for (const p of findPhones(text, (w) => o.protect.has(norm(w)))) spans.push({ ...p, rep: o.contactPlaceholder, kind: 'phone' });
+    // phones with separators (./phones.ts: only dates, round price ranges and size series are excused)
+    for (const p of findPhones(text)) spans.push({ ...p, rep: o.contactPlaceholder, kind: 'phone' });
     // private names from the local rules (anywhere, or only as a form of address)
     const words = [...text.matchAll(WORD)];
     for (const w of words) {
