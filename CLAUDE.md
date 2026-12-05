@@ -307,6 +307,17 @@ After PR 13: separate design pass → pre-deploy checklist → first public depl
 6. **Git workflow (owner decision, 2026-12-03): no direct pushes to `main`.** `main` is protected by a GitHub ruleset (no deletion, no force push, pull request required with 0 approvals, required status check `guard`, empty bypass list). For every change: (1) create a branch (`feat/…`, `fix/…`, `chore/…`); (2) commit, run `node scripts/check-forbidden.mjs --all` locally, push the branch; (3) open a PR (`gh pr create`, or give the owner the compare link) whose description is a short summary: what changed, which migrations, how it was tested; (4) STOP. The owner reviews and squash-merges in GitHub. Claude never merges a PR, never pushes to `main`, never changes the ruleset.
 7. **Database migrations** are applied to the live DB only AFTER the owner has merged the PR that contains them, unless the owner explicitly says otherwise in a message. Take a backup before applying; dry-run first.
 8. Only GitHub-owned actions (`actions/*`) may be used in workflows; `permissions` are read-only unless a job needs more.
+9. **Before opening a PR** (owner decision, 2026-12-05):
+   a) Self-check against recurring review findings:
+      - tests go through the real entry points (store / parse functions / RPC), not only straight into a component;
+      - new DB columns/tables/functions get explicit minimal grants (no table-level grant silently exposing new columns); RLS still correct;
+      - any change to links/data behind a published item sends it back to draft;
+      - no silent fallback to a different source/record/value; a missing required input fails loudly;
+      - entity matching uses the full synonym group (all spellings, Cyrillic/Latin, ru/uk);
+      - privacy: no names/handles/questions/full texts in public payloads, logs or the repo;
+      - the data path is tested end-to-end at least once (server → schema → client).
+   b) PRs touching the DB, Edge Functions, ask/search, privacy or published data: run ONE independent review with a subagent that gets only the diff, CLAUDE.md and the review checklist (no implementation context). Fix its blockers/should-fix, then open the PR with a short 'Pre-review' summary (findings fixed / deferred to issues). Docs/styling/config-only PRs skip it.
+   c) Merge rule: only security/privacy issues, data loss/corruption or a broken core feature block a merge. Display inaccuracies in features that are not public yet go to a [pre-deploy] issue and are fixed before that feature goes public. Re-review only after fixing blockers.
 
 ## Design notes (security review; record only — apply when building `search`/`ask`/UI)
 

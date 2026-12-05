@@ -15,7 +15,7 @@ alter table public.disputes
   add column topic_match   text[] not null default '{}',
   add column review_reason text;
 alter table public.disputes add constraint disputes_line_not_blank
-  check ((resolution is null or resolution ~ '\S') and (caption is null or caption ~ '\S'));
+  check ((resolution is null or resolution ~ '[^\s\u00a0\u200b-\u200f\u2028\u2029\u2060\ufeff]') and (caption is null or caption ~ '[^\s\u00a0\u200b-\u200f\u2028\u2029\u2060\ufeff]'));
 -- a published settled dispute has its line and the expressions that say which claims it is about
 alter table public.disputes add constraint disputes_settled_needs_line
   check (publication_status <> 'published' or status = 'open' or (resolution is not null and cardinality(topic_match) > 0));

@@ -131,7 +131,7 @@ test('a blank line is no line: refused by the database, never published', async 
   await importIt(blank);
   await publish(blank);
   assert.deepEqual(await published(), ['Open']);
-  for (const value of ["''", "'   '", "E'\\n\\t'"]) {
+  for (const value of ["''", "'   '", "E'\\n\\t'", "U&'\\00A0'", "U&'\\200B'", "U&'\\FEFF'"]) {
     await assert.rejects(db.exec(`update public.disputes set resolution = ${value} where topic = 'Resolved'`), /disputes_line_not_blank/);
   }
   await assert.rejects(db.exec(`update public.disputes set publication_status = 'published' where topic = 'Conditional'`), /disputes_settled_needs_line/);
