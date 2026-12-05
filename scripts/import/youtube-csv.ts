@@ -720,6 +720,8 @@ export function prepare(config: Config, dataDir: string, otherSourceHashes: Set<
       phone_like_flagged_for_manual_review_not_masked: phoneFlagged,
     },
     context: {
+      // a summary line is public: internal record numbers mean nothing there (a rank like «№1» also shows up: check by eye)
+      summaries_citing_record_numbers: docs.filter((d) => !d.is_hidden && /№\s*\d/.test(d.key_facts ?? '')).map((d) => `${d.doc_type} №${d.legacy_no}`),
       author_comments_doc_type: authorComments,
       replies_without_thread_context_imported_as_is: noContext.length,
       empty_question_ids: docs.filter((d) => d.doc_type === 'answer' && !d.question).map((d) => d.legacy_no),
