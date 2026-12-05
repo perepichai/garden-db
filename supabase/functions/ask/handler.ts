@@ -82,6 +82,7 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
       };
     } catch (e) {
       failure(e, started);
+      await remember(question, 'none', 'ai_unavailable', [], false); // a counted question is recorded
       return noAnswer('ai_unavailable');
     }
   };

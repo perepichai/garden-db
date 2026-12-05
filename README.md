@@ -273,7 +273,7 @@ the note «Смисловий пошук тимчасово недоступни
 | Embedding budget | Reserved atomically under one advisory lock BEFORE any provider call (`gate_embedding_reserve`): per user 20 NEW embeddings per UTC day; global 40 per minute; global search budget 600 per day = daily total 900 minus 300 reserved for «Запитати AI» (the future `ask` writes the `embed_ask_day` counter and shares the total). |
 | Provider trouble | 429/401/403 from the provider trips a 15-minute circuit breaker (no further provider calls); a timeout or 5xx gives the reservation back. In every case the search still answers from full-text + trigram with `degraded: true`. |
 | Logging | Only event codes and counts (`search`, `rate_limited`, `error`, with `vectors`, `rows`, `ms`). Never the query, the address, a key or a request body. |
-| CORS | Allowed origins: `localhost:4200` + the `ALLOWED_ORIGINS` secret (comma-separated; add the public site address before the first public deploy). Other browser origins get `403`. Non-browser clients are still rate limited. |
+| CORS | Allowed origins: `localhost:4200` + the `ALLOWED_ORIGINS` secret (comma-separated; add the public site address before the first public deploy; `https` entries only, a path or final slash is ignored). Other browser origins get `403`. Non-browser clients are still rate limited. |
 
 **Gemini free-tier limits.** Google's official rate-limit page does not publish a per-model table for
 `gemini-embedding-001`. The community-reported free-tier figures (RPM 100, TPM 30k, RPD 1,000) match what this project

@@ -183,14 +183,17 @@ const hang = (init: RequestInit): Promise<Response> =>
   });
 
 test('deadline: a stuck retrieval ends the request as ai_unavailable, counted, and still logged', async () => {
-  const calls: { name: string; abortedAtStart: boolean }[] = [];
+  const calls: string[] = [];
   const fake = (async (url: unknown, init: RequestInit) => {
     const name = String(url).split('/rpc/')[1] ?? 'select';
-    calls.push({ name, abortedAtStart: init.signal!.aborted });
+    calls.push(name);
     if (name === 'ask_quota_reserve') {
       return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' }));
     }
-    if (name === 'ask_log_add') return new Response(null, { status: 204 });
+    if (name === 'ask_log_add') {
+      assert.equal(init.signal!.aborted, false, 'the log write has time of its own');
+      return new Response(null, { status: 204 });
+    }
     if (init.signal!.aborted) throw init.signal!.reason;
     return hang(init);
   }) as typeof fetch;
@@ -204,6 +207,7 @@ test('deadline: a stuck retrieval ends the request as ai_unavailable, counted, a
   const b = await read(res);
   assert.equal(b.status, 'ai_unavailable');
   assert.equal(b.quota.user_remaining, userPerDay - 1);
+  assert.equal(calls.at(-1), 'ask_log_add');
 });
 
 test('deadline: a stuck model call is cut too, and the log write has its own limit', async () => {
