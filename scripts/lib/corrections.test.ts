@@ -76,7 +76,7 @@ test('a shortened fragment stays the kept version among near-duplicates', () => 
   assert.deepEqual(hidden(run([fix('transcript', 'fragment_text', OLD.text, 'Сорт.')], extra)), ['2']);
 });
 
-test('the quality report lists summary lines that cite record numbers until they are corrected', () => {
+test('the quality report lists a summary line that cites a record number, and only such a line', () => {
   const cited = (r: ReturnType<typeof run>) => (r.report as any).context.summaries_citing_record_numbers;
   assert.deepEqual(cited(run([fix('answer', 'key_facts', OLD.keyFacts, 'Поливать, см. №12.')])), ['answer №1']);
   assert.deepEqual(cited(run([])), []);
