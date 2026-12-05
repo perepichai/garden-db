@@ -16,6 +16,8 @@ export interface ReviewEntry {
   /** Replaces the default caption of that line («Уточнено автором:» / «Залежить від умов:»), at most 40 characters. */
   caption?: string;
   resolution_records?: { answers?: string[]; fragments?: string[] };
+  /** ALL must match a claim (text, condition, card / table frame) for it to be about this settled dispute. */
+  topic_match?: string[];
   /** Replaces the versions text taken from the source material. */
   version_override?: string;
 }
@@ -55,6 +57,7 @@ export interface PreparedDispute extends FoundDispute {
   review_reason: string | null;
   resolution: string | null;
   caption: string | null;
+  topic_match: string[];
   fragment_ids: string[]; // source_doc_id of the linked transcript fragments
   resolution_answer_nos: string[];
   resolution_fragment_ids: string[];
@@ -104,7 +107,13 @@ export const reviewDisputes = (
     const resolutionFragments = settled ? (entry!.resolution_records?.fragments ?? []) : [];
     const resolutionAnswers = settled ? (entry!.resolution_records?.answers ?? []) : [];
     if (!entry) problems.push(`not reviewed: "${d.topic}"`);
-    if (settled && !entry!.resolution) problems.push(`${status} without a resolution line: "${d.topic}"`);
+    // an empty or blank line is no line
+    const resolution = settled ? entry!.resolution?.trim() || null : null;
+    const caption = settled ? entry!.caption?.trim() || null : null;
+    const topicMatch = settled ? (entry!.topic_match ?? []).filter((p) => p.trim() !== '') : [];
+    for (const p of topicMatch) new RegExp(p, 'iu'); // an invalid expression stops the run
+    if (settled && !resolution) problems.push(`${status} without a resolution line: "${d.topic}"`);
+    if (settled && topicMatch.length === 0) problems.push(`${status} without topic_match: "${d.topic}"`);
     if (settled && resolutionFragments.length + resolutionAnswers.length === 0) problems.push(`resolution without records: "${d.topic}"`);
     if (entry?.caption && (!settled || entry.caption.length > 40)) problems.push(`caption must belong to a settled dispute and fit 40 characters: "${d.topic}"`);
     for (const id of resolutionFragments) {
@@ -123,8 +132,9 @@ export const reviewDisputes = (
       publication: entry?.decision === 'drop' ? 'dropped' : 'draft',
       approved,
       review_reason: entry?.reason || null,
-      resolution: settled ? (entry!.resolution ?? null) : null,
-      caption: settled ? (entry!.caption ?? null) : null,
+      resolution,
+      caption,
+      topic_match: topicMatch,
       fragment_ids,
       resolution_answer_nos: resolutionAnswers,
       resolution_fragment_ids: resolutionFragments,

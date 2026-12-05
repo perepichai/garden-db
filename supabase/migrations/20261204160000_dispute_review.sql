@@ -12,11 +12,16 @@ alter table public.disputes add constraint disputes_publication_status_check
 alter table public.disputes
   add column resolution    text check (resolution is null or length(resolution) <= 400),
   add column caption       text check (caption is null or length(caption) <= 40),
+  add column topic_match   text[] not null default '{}',
   add column review_reason text;
+alter table public.disputes add constraint disputes_line_not_blank
+  check ((resolution is null or resolution ~ '\S') and (caption is null or caption ~ '\S'));
+-- a published settled dispute has its line and the expressions that say which claims it is about
 alter table public.disputes add constraint disputes_settled_needs_line
-  check (publication_status <> 'published' or status = 'open' or resolution is not null);
+  check (publication_status <> 'published' or status = 'open' or (resolution is not null and cardinality(topic_match) > 0));
 comment on column public.disputes.resolution is 'Public line of a resolved / conditional dispute.';
 comment on column public.disputes.caption is 'Optional caption of the public line; null = the default for the status.';
+comment on column public.disputes.topic_match is 'Expressions (all must match) a claim needs to be about a settled dispute (internal).';
 comment on column public.disputes.review_reason is 'Owner review note (internal, never granted to anon).';
 grant select (resolution, caption) on public.disputes to anon, authenticated;
 
@@ -26,7 +31,8 @@ alter table public.dispute_documents add column is_resolution boolean not null d
 revoke select on public.dispute_documents from anon, authenticated;
 grant select (dispute_id, document_id) on public.dispute_documents to anon, authenticated;
 
--- A settled dispute (its public line) is visible only while a record that carries the resolution is visible and citable.
+-- A settled dispute (its public line) is visible only while EVERY record that carries the resolution is visible and
+-- citable (and there is at least one); hiding any of them hides the line, and with it the dispute.
 create or replace function private.dispute_visible(p_id bigint)
 returns boolean language sql stable security definer set search_path = ''
 as $$ select exists (select 1 from public.disputes x
@@ -34,9 +40,13 @@ as $$ select exists (select 1 from public.disputes x
                        and exists (select 1 from public.dispute_documents dd
                                    where dd.dispute_id = x.id and private.doc_visible(dd.document_id))
                        and (x.status = 'open'
-                            or exists (select 1 from public.dispute_documents dd join public.documents d on d.id = dd.document_id
-                                       where dd.dispute_id = x.id and dd.is_resolution and not d.low_info
-                                         and private.doc_visible(dd.document_id)))) $$;
+                            or (x.resolution ~ '\S'
+                                and exists (select 1 from public.dispute_documents dd
+                                            where dd.dispute_id = x.id and dd.is_resolution)
+                                and not exists (select 1 from public.dispute_documents dd
+                                                join public.documents d on d.id = dd.document_id
+                                                where dd.dispute_id = x.id and dd.is_resolution
+                                                  and (d.low_info or not private.doc_visible(d.id)))))) $$;
 
 -- `ask`: the same context as before, plus the line of a settled dispute and the visible records that carry it.
 create or replace function public.ask_context(p_ids bigint[], p_neighbors integer default 1)
@@ -77,10 +87,11 @@ begin
       group by n.id
     ),
     disputed as (
-      select x.id, x.topic, x.crop, x.status, x.versions, x.resolution, x.caption
+      select x.id, x.topic, x.crop, x.status, x.versions, x.resolution, x.caption, x.topic_match
       from public.disputes x
       where private.dispute_visible(x.id)
-        and exists (select 1 from public.dispute_documents dd join hit h on h.id = dd.document_id where dd.dispute_id = x.id)
+        -- the whole context: a dispute linked to a neighbouring fragment reaches the model too
+        and exists (select 1 from public.dispute_documents dd join wanted w on w.id = dd.document_id where dd.dispute_id = x.id)
     ),
     carrying as (
       select dd.dispute_id, dd.document_id as id
@@ -106,7 +117,7 @@ begin
       'disputes', coalesce((
         select jsonb_agg(jsonb_build_object(
                  'id', x.id, 'topic', x.topic, 'crop', x.crop, 'status', x.status, 'versions', x.versions,
-                 'resolution', x.resolution, 'caption', x.caption,
+                 'resolution', x.resolution, 'caption', x.caption, 'topic_match', x.topic_match,
                  'document_ids', (select jsonb_agg(dd.document_id order by dd.document_id) from public.dispute_documents dd
                                    where dd.dispute_id = x.id and private.doc_visible(dd.document_id)),
                  'resolution_documents', coalesce((select jsonb_agg(r.doc order by r.id)

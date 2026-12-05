@@ -43,6 +43,8 @@ export interface Dispute {
   /** The line of a settled dispute and the visible records that carry it (they may not be among the found ones). */
   resolution?: string | null;
   caption?: string | null;
+  /** Expressions (all must match) a claim needs to be about a settled dispute. */
+  topic_match?: string[] | null;
   resolution_documents?: Omit<ContextDoc, 'neighbor_of'>[];
 }
 

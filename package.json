@@ -13,9 +13,11 @@
     "backup": "node scripts/backup.ts",
     "supabase": "supabase",
     "eval": "node --env-file=.env scripts/eval.ts",
-    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/ask/ask.test.ts supabase/functions/ask/retrieval.test.ts supabase/functions/ask/llm.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts"
+    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/ask/ask.test.ts supabase/functions/ask/retrieval.test.ts supabase/functions/ask/llm.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts supabase/tests/disputes-db.test.ts"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-pgvector": "0.1.1",
     "@types/node": "^26.6.11",
     "supabase": "^3.5.0"
   },

@@ -107,6 +107,36 @@ const nameResolver = (g: Grounding) => {
   return { find: (name: string) => canonical.get(words(name).join(' ')), appears };
 };
 
+/** What stands around each claim: the variety and attribute of a card, the subject and row of a table, a list's label. */
+const claimFrames = (blocks: readonly ModelBlock[]): Map<string, string[]> => {
+  const out = new Map<string, string[]>();
+  const add = (ids: readonly string[], ...text: string[]): void => {
+    for (const id of ids) out.set(id, [...(out.get(id) ?? []), ...text]);
+  };
+  for (const b of blocks) {
+    if (b.view === 'variety_card') {
+      for (const a of b.props.attributes) add(a.claim_ids, b.props.variety, cropAttributes[b.props.crop]?.find((x) => x.key === a.key)?.label ?? '');
+    } else if (b.view === 'comparison') {
+      for (const r of b.props.rows) {
+        const label = cropAttributes[b.props.crop]?.find((x) => x.key === r.key)?.label ?? r.label ?? '';
+        for (const cell of r.cells) add(cell.claim_ids, cell.subject, label);
+      }
+    } else if (b.view === 'value_list') {
+      for (const i of b.props.items) add(i.claim_ids, b.props.label, i.value);
+    }
+  }
+  return out;
+};
+
+/** The expressions of a dispute; an unusable one makes the dispute about nothing (never about everything). */
+const compile = (patterns: readonly string[] | null | undefined): RegExp[] => {
+  try {
+    return (patterns ?? []).map((p) => new RegExp(p, 'iu'));
+  } catch {
+    return [];
+  }
+};
+
 export const finishAnswer = (output: unknown, g: Grounding): Finished => {
   const raw = clean(dropNulls(output));
   const reply = isObj(raw) ? raw : {};
@@ -138,10 +168,21 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
     const sources = new Set(cited(ids));
     return open.some((d) => touches(d, sources));
   };
-  const isSettled = (ids: readonly string[]): boolean => {
-    const sources = new Set(cited(ids));
-    return !underDispute(ids) && settled.some((d) => touches(d, sources));
+  // A settled dispute concerns a claim only by TOPIC (its expressions, against the claim, its condition and the card or
+  // table it stands in) and through its linked records: a record can hold facts on several topics.
+  const frames = claimFrames(n.blocks);
+  const expressions = new Map(settled.map((d) => [d.id, compile(d.topic_match)]));
+  const onTopic = (d: Dispute, id: string): boolean => {
+    const claim = claims.get(id);
+    const wanted = expressions.get(d.id)!;
+    if (!claim || wanted.length === 0) return false;
+    const text = [claim.text, claim.qualifier ?? '', ...(frames.get(id) ?? [])].join(' ');
+    return wanted.every((r) => r.test(text));
   };
+  const onRecords = (d: Dispute, id: string): boolean => touches(d, new Set(cited([id])));
+  /** ALL the claims are on one settled dispute's topic and at least one rests on its records. */
+  const isSettled = (ids: readonly string[]): boolean =>
+    !underDispute(ids) && ids.length > 0 && settled.some((d) => ids.every((id) => onTopic(d, id)) && ids.some((id) => onRecords(d, id)));
   type Status = 'confirmed' | 'conditional' | 'disputed' | 'not_found';
   const status = (s: Status, ids: readonly string[]): Status =>
     s === 'disputed' && (isSettled(ids) || (!differ(ids) && !underDispute(ids))) ? 'confirmed' : s;
@@ -220,7 +261,7 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
         // a published dispute counts only when it is about the records these positions cite
         const on = new Set(cited(all));
         const dispute_ids = b.props.dispute_ids?.filter((id) => g.disputes.some((d) => d.id === id && published.has(id) && d.document_ids.some((x) => on.has(x))));
-        const onlySettled = !dispute_ids?.length && (isSettled(all) || !!b.props.dispute_ids?.some((id) => settled.some((d) => d.id === id)));
+        const onlySettled = !dispute_ids?.length && isSettled(all);
         if (positions.length < c.disputePositions.min || onlySettled || (!dispute_ids?.length && !differ(all))) return asAnswer(b);
         return { view: 'disputes', props: { topic: b.props.topic, positions, ...(dispute_ids?.length ? { dispute_ids } : {}) } };
       }
@@ -236,13 +277,11 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
 
   const used = new Set(blocks.flatMap(blockClaimIds));
   const sources = new Map<number, SourceRef>();
-  // settled disputes the answer touches (a cited record, or the model naming one). One carrying record of each is
-  // reserved first, so the source cap never drops a clarification; the others only take what the claims leave free,
+  // settled disputes the answer is about (a claim on the topic resting on a linked record). One carrying record of each
+  // is reserved first, so the source cap never drops a clarification; the others only take what the claims leave free,
   // so clarifications never push the answer out
-  const citedByAnswer = new Set(cited([...used]));
-  const named = new Set(n.blocks.flatMap((b) => (b.view === 'disputes' ? (b.props.dispute_ids ?? []) : [])));
   const carried: { line: Omit<Clarification, 'source_ids'>; records: SourceRef[] }[] = settled
-    .filter((d) => named.has(d.id) || touches(d, citedByAnswer))
+    .filter((d) => [...used].some((id) => onTopic(d, id) && onRecords(d, id)))
     .slice(0, c.maxClarifications)
     .flatMap((d) => {
       const carrying = (d.resolution_documents ?? []).flatMap((doc) => toSourceRef({ ...doc, neighbor_of: null }) ?? []);
