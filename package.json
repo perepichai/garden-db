@@ -13,7 +13,7 @@
     "backup": "node scripts/backup.ts",
     "supabase": "supabase",
     "eval": "node --env-file=.env scripts/eval.ts",
-    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/ask/ask.test.ts supabase/functions/ask/retrieval.test.ts supabase/functions/ask/llm.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts supabase/tests/disputes-db.test.ts scripts/lib/pii.test.ts"
+    "test:functions": "node --test supabase/functions/search/search.test.ts supabase/functions/ask/ask.test.ts supabase/functions/ask/retrieval.test.ts supabase/functions/ask/llm.test.ts supabase/functions/_shared/ui-catalog/ui-catalog.test.ts supabase/tests/disputes-db.test.ts scripts/lib/pii.test.ts scripts/lib/corrections.test.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",

@@ -111,7 +111,7 @@ not in git by design).
    `npx supabase link --project-ref <new-ref>`.
 2. `npx supabase db push --remote --yes` applies all migrations.
 3. Restore `data/<source_id>/` (raw files + `prepared/embeddings-cache.jsonl` if you have it).
-4. `npm run source:prepare -- <id>` (needs `data/<id>/pii-rules.json`), then `npm run source:import -- <id>`, then `npm run source:embed -- <id>`
+4. `npm run source:prepare -- <id>` (needs `data/<id>/pii-rules.json`, `dispute-review.json` and `keyfacts-corrections.json`), then `npm run source:import -- <id>`, then `npm run source:embed -- <id>`
    (with the cache present this makes **no API calls**; without it, the free daily quota may need two days).
 5. Re-apply owner decisions that are not derivable from raw files (hidden records, `permission_status`, notes, settings,
    edited summaries) from the latest backup (below). A restore script is not written yet; the backup files are plain JSONL.
@@ -365,6 +365,19 @@ one model call and the server-side validation of its reply. The site still uses 
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY` for the fallback, optional `ALLOWED_ORIGINS`).
   `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) and `20261204160000` (dispute review) are applied. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+
+## Owner corrections of single cells
+
+`data/<source_id>/keyfacts-corrections.json` (private; `files.corrections` in the source config; **back it up with
+`data/`**): `{ "corrections": [{ "type": "answer" | "transcript", "no", "field", "old_sha256", "new", "why" }] }`.
+`field` is the English column name of the config (`key_facts`, `fragment_text`, `entities`, …) and `old_sha256` the hash
+of the cell as read. Corrections replace raw cells before any processing, so the new text goes through the same name
+rules. Only content fields can be corrected (never numbers, links or times, which identify records), and a shortened
+fragment keeps its rank among near-duplicates. The key is optional in a source config; once configured, the file is
+required (empty: `{"corrections":[]}`). The quality report lists corrected records that an approved dispute links:
+re-check those disputes. `source:prepare` fails if the file is missing, a record or field is not found, an entry is duplicated, or the old
+text changed since it was approved. A summary-line correction does not change `content_hash`; the import still updates
+the record and `source:embed` re-embeds it (its input hash covers the summary line).
 
 ## Contradictions (disputes)
 

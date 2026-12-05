@@ -30,6 +30,7 @@ const run = (rows: Record<string, string>[], rules: object) => {
   writeFileSync(join(dir, 'transcripts.csv'), csv(headers(config.columns.transcripts), []));
   writeFileSync(join(dir, 'answers.csv'), csv(headers(config.columns.answers), rows));
   writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
+  writeFileSync(join(dir, 'keyfacts-corrections.json'), '{"corrections":[]}');
   writeFileSync(join(dir, 'pii-rules.json'), JSON.stringify({ publicTokens: [], privateNames: [], ...rules }));
   return prepare(config, dir, new Set());
 };
