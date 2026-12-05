@@ -12,15 +12,20 @@ export interface Correction {
   why?: string;
 }
 
-/** Reads and validates the file. A missing or malformed file stops the run: corrected text must never silently revert. */
-export function loadCorrections(path: string, types: readonly string[]): Correction[] {
+/**
+ * Reads and validates the file. A missing or malformed file stops the run: corrected text must never silently revert.
+ * `allowed` = record type -> content fields. Fields that identify a record (numbers, links, times) are never correctable:
+ * changing them would re-key records.
+ */
+export function loadCorrections(path: string, allowed: Readonly<Record<string, readonly string[]>>): Correction[] {
   if (!existsSync(path)) throw new Error(`corrections file is configured but missing: ${path}`);
   const list = (JSON.parse(readFileSync(path, 'utf8')) as { corrections?: Correction[] }).corrections;
   if (!Array.isArray(list)) throw new Error(`corrections file has no "corrections" array: ${path}`);
   const seen = new Set<string>();
   for (const [i, c] of list.entries()) {
     const at = `corrections entry ${i + 1} (${c.type} №${c.no} ${c.field})`;
-    if (!types.includes(c.type) || !c.no || !c.field) throw new Error(`${at}: unknown type or missing no / field`);
+    if (!Object.hasOwn(allowed, c.type) || !c.no || !c.field) throw new Error(`${at}: unknown type or missing no / field`);
+    if (!allowed[c.type].includes(c.field)) throw new Error(`${at}: not a correctable content field`);
     if (!/^[0-9a-f]{64}$/.test(c.old_sha256 ?? '') || typeof c.new !== 'string' || !c.new.trim()) throw new Error(`${at}: needs old_sha256 and a non-blank new text`);
     const key = `${c.type}|${c.no}|${c.field}`;
     if (seen.has(key)) throw new Error(`${at}: duplicate`);
@@ -29,10 +34,12 @@ export function loadCorrections(path: string, types: readonly string[]): Correct
   return list;
 }
 
-/** Applies the corrections of one record type to its rows, in place. Returns how many were applied (all of that type). */
-export function applyCorrections(corrections: readonly Correction[], type: string, rows: Row[]): number {
+export interface Applied extends Correction { old: string }
+
+/** Applies all corrections of one record type to its rows, in place. Returns them with the replaced text. */
+export function applyCorrections(corrections: readonly Correction[], type: string, rows: Row[]): Applied[] {
   const mine = corrections.filter((c) => c.type === type);
-  for (const c of mine) {
+  return mine.map((c) => {
     const at = `correction ${c.type} №${c.no} ${c.field}`;
     const found = rows.filter((r) => r.no === c.no);
     if (found.length !== 1) throw new Error(`${at}: ${found.length ? 'several records have this number' : 'record not found'}`);
@@ -40,6 +47,6 @@ export function applyCorrections(corrections: readonly Correction[], type: strin
     if (old === undefined) throw new Error(`${at}: no such field`);
     if (sha256(old) !== c.old_sha256) throw new Error(`${at}: the old text changed since it was approved; review it again`);
     found[0][c.field] = c.new;
-  }
-  return mine.length;
+    return { ...c, old };
+  });
 }

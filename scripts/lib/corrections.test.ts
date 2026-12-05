@@ -24,12 +24,12 @@ const row = {
   transcript: { '№': '1', '№ видео': '1', 'Видео': video, 'Начало': '00:10', 'Конец': '00:50', 'Ссылка на момент': '[0:10](https://www.youtube.com/watch?v=aaaaaaaaaaa&t=10s)', 'Культура': 'черешня', 'Категория': 'Прочее', [textHeader]: OLD.text, 'Ключевые факты': 'Сорт Выдумка.', 'Сорта/подвои/термины': OLD.tags },
 };
 
-const run = (corrections: object[] | null) => {
+const run = (corrections: object[] | null, extra: { videos?: Record<string, string>[]; transcripts?: Record<string, string>[] } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'corrections-test-'));
   dirs.push(dir);
-  writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }]));
+  writeFileSync(join(dir, 'videos.csv'), csv(headers(config.columns.videos), [{ '№': '1', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }, ...(extra.videos ?? [])]));
   writeFileSync(join(dir, 'answers.csv'), csv(headers(config.columns.answers), [row.answer]));
-  writeFileSync(join(dir, 'transcripts.csv'), csv(headers(config.columns.transcripts), [row.transcript]));
+  writeFileSync(join(dir, 'transcripts.csv'), csv(headers(config.columns.transcripts), [row.transcript, ...(extra.transcripts ?? [])]));
   writeFileSync(join(dir, 'dispute-review.json'), '{"disputes":{}}');
   if (corrections) writeFileSync(join(dir, 'keyfacts-corrections.json'), JSON.stringify({ corrections }));
   return prepare(config, dir, new Set());
@@ -57,10 +57,23 @@ test('a missing file, a changed old line, an unknown record or field and a dupli
   assert.throws(() => run(null), /missing/);
   assert.throws(() => run([fix('answer', 'key_facts', 'другая строка', 'Новая.')]), /old text changed/);
   assert.throws(() => run([fix('answer', 'key_facts', OLD.keyFacts, 'Новая.', '99')]), /record not found/);
-  assert.throws(() => run([fix('answer', 'no_such', OLD.keyFacts, 'Новая.')]), /no such field/);
+  assert.throws(() => run([fix('answer', 'no_such', OLD.keyFacts, 'Новая.')]), /not a correctable content field/);
   assert.throws(() => run([good, good]), /duplicate/);
   assert.throws(() => run([fix('note', 'key_facts', OLD.keyFacts, 'Новая.')]), /unknown type/);
   assert.throws(() => run([{ ...good, new: ' ' }]), /non-blank/);
+  for (const field of ['no', 'moment_url', 'video', 'start']) {
+    assert.throws(() => run([fix('transcript', field, 'x', 'y')]), /not a correctable content field/);
+  }
+});
+
+test('a shortened fragment stays the kept version among near-duplicates', () => {
+  const extra = {
+    videos: [{ '№': '2', 'Видео': 'Видео', 'Ссылка': 'https://www.youtube.com/watch?v=aaaaaaaaaaa' }],
+    transcripts: [{ ...row.transcript, '№': '2', '№ видео': '2', [textHeader]: 'Это сорт Выдумка.' }],
+  };
+  const hidden = (r: ReturnType<typeof run>) => r.docs.filter((d) => d.is_hidden).map((d) => d.legacy_no);
+  assert.deepEqual(hidden(run([], extra)), ['2']);
+  assert.deepEqual(hidden(run([fix('transcript', 'fragment_text', OLD.text, 'Сорт.')], extra)), ['2']);
 });
 
 test('a corrected text still goes through the name rules', () => {

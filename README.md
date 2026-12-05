@@ -372,7 +372,10 @@ one model call and the server-side validation of its reply. The site still uses 
 `data/`**): `{ "corrections": [{ "type": "answer" | "transcript", "no", "field", "old_sha256", "new", "why" }] }`.
 `field` is the English column name of the config (`key_facts`, `fragment_text`, `entities`, …) and `old_sha256` the hash
 of the cell as read. Corrections replace raw cells before any processing, so the new text goes through the same name
-rules. `source:prepare` fails if the file is missing, a record or field is not found, an entry is duplicated, or the old
+rules. Only content fields can be corrected (never numbers, links or times, which identify records), and a shortened
+fragment keeps its rank among near-duplicates. The key is optional in a source config; once configured, the file is
+required (empty: `{"corrections":[]}`). The quality report lists corrected records that an approved dispute links:
+re-check those disputes. `source:prepare` fails if the file is missing, a record or field is not found, an entry is duplicated, or the old
 text changed since it was approved. A summary-line correction does not change `content_hash`; the import still updates
 the record and `source:embed` re-embeds it (its input hash covers the summary line).
 
