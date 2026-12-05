@@ -169,12 +169,13 @@ export default {
       { type: 'answer', no: '739', why: 'cuttings sellers the author recommends by name' },
       { type: 'answer', no: '362', why: 'where to buy Промалин: suppliers the author names' },
     ] as { type: string; no: string; why: string }[],
-    // Record-specific redactions (patterns only: real names must never be written into this committed file).
+    // Record-specific redactions and owner corrections (patterns only: real names must never be written into this committed file).
     // Applied to question / text_original / text_clean / key_facts / context of the matching record.
     redactions: [
       { type: 'answer', no: '153', why: 'sign-off with a name', pattern: "(с уважением[,\\s]+(?:[\\p{Ll}ё]+\\s+){0,3})\\p{Lu}[\\p{L}'’-]+", replacement: '$1[користувач]' },
       { type: 'answer', no: '121', why: '«уважаемый <имя>»', pattern: "(уважаем(?:ый|ая))\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
       { type: 'transcript', no: '222', why: '«коллега <имя>» in the editor notes', pattern: "(коллега)\\s+\\p{Lu}[\\p{L}'’-]+", replacement: '$1' },
+      { type: 'answer', no: '640', why: 'owner: editorial inference in the summary line, not said in the answer', pattern: '\\s*\\(т\\.е\\. сроки цветения[^)]*\\)', replacement: '' },
       { type: 'answer', no: '598', why: 'owner: name-like phrase in the summary line', pattern: 'Королева\\s+\\p{Lu}\\p{Ll}+', replacement: '[назва]' },
     ] as { type: string; no: string; why: string; pattern: string; replacement: string }[],
   },
