@@ -376,7 +376,8 @@ every question on a production build ends as «не вдалося отрима�
 `eval/ask-queries.json`: 20 questions of our own wording, every intent, known disagreements of the sources, one settled
 dispute and two off-topic ones. `npm run eval:ask` lists them and sends nothing; `npm run eval:ask -- --yes` asks the
 **deployed** `ask` with the public key, as the site does (`--only id,id` for some). **It spends quota:** each question is
-counted (20 is one user's whole day) and may call Gemini. It stops on an HTTP error, a reached limit or two
+counted against YOUR connection (20 is one user's whole day: the site then refuses your own questions until the reset)
+and may call Gemini. It stops on an HTTP error, no reply (timeout, network), an unreadable reply, a reached limit or two
 `ai_unavailable` in a row. «FAIL» = the response contract or a rule is broken (off-topic answered, a link in a claim);
 «warn» = a model or data choice to judge by reading the reply. Full replies go to `data/eval-ask/` (private). By hand:
 read each claim against its source link, and check that disagreements show every version.

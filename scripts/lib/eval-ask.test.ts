@@ -70,3 +70,29 @@ test('run against the real handler: its reply is read without failures', async (
   assert.equal(run.stopped, null);
   assert.deepEqual([run.results[0].status, run.results[0].failures], ['not_found', []]);
 });
+
+test('run against the real handler: an answer of the model is read without failures', async () => {
+  const record = { id: 11, source_id: 't', source_name: 'Тестове джерело', doc_type: 'transcript', question: null, key_facts: 'Підсумок', text_clean: 'Текст', language: 'uk', url: 'https://example.org/v?t=10', media_title: 'Відео', timestamp_start: 10, timestamp_end: 20, date: null, date_approx: false, speaker_roles: [], crops: [], content_hash: 'h11', neighbor_of: null };
+  const output = { claims: [{ id: 'c1', text: 'Твердження з джерела.', source_ids: [1], qualifier: null }], blocks: [{ view: 'answer', props: { claim_ids: ['c1'], emphasis: null } }] };
+  const reply = (x: unknown) => new Response(JSON.stringify(x));
+  const handler = createHandler({
+    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 's', hmacSecret: 'h', geminiKey: 'k', groqKey: '', extraOrigins: [] },
+    fetch: (async (url: unknown) => {
+      const target = String(url);
+      if (target.includes(':generateContent')) return reply({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] });
+      const name = target.split('/rpc/')[1];
+      if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-08T00:00:00+00:00' });
+      if (name === 'ask_embedding_reserve') return reply('user_limit');
+      if (name === 'search_documents') return reply([{ id: 11 }]);
+      if (name === 'ask_context') return reply({ documents: [record], disputes: [] });
+      return reply(name ? null : []);
+    }) as typeof fetch,
+    log: () => {},
+  });
+  const run = await runQueries([query()], async (question) => {
+    const res = await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question }) }));
+    return { http: res.status, body: await res.json() };
+  });
+  assert.equal(run.stopped, null);
+  assert.deepEqual([run.results[0].status, run.results[0].failures, run.results[0].warnings], ['ok', [], []]);
+});
