@@ -12,6 +12,9 @@ import { parseQuestion } from './parse.ts';
 import { toReservation } from './quota.ts';
 
 const { userPerDay, globalPerDay } = aiConfig.ask.quota;
+const PRIMARY = aiConfig.ask.models.find((m) => m.id === 'gemini')!.model;
+const RETRY = aiConfig.ask.retry.models.gemini!.model;
+const RID = '00000000-0000-4000-8000-000000000001';
 
 interface Options {
   userUsed?: number;
@@ -19,17 +22,34 @@ interface Options {
   reply?: () => Response | Promise<Response>;
   /** Answers of the retrieval calls, by RPC / table name. */
   backend?: Record<string, () => Response | Promise<Response>>;
+  refundReply?: () => Response | Promise<Response>;
+  limits?: { deadlineMs: number; logTimeoutMs: number };
 }
 
 const setup = (o: Options = {}) => {
   const state = { user: o.userUsed ?? 0, global: o.globalUsed ?? 0 };
   const rpc: { name: string; args: Record<string, unknown> }[] = [];
+  const refunds: { name: string; args: Record<string, unknown> }[] = [];
   const signals: unknown[] = [];
   const other: { name: string; args: Record<string, unknown> }[] = [];
   const logs: Record<string, unknown>[] = [];
+  const sleeps: number[] = [];
+  const open = new Set<string>(); // issued, not yet refunded reservations (mirrors ask_reservations)
+  let issued = 0;
+  let refunded = 0; // one subject in these tests: mirrors the per-user daily refund cap
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const name = String(url).split('/rpc/')[1] ?? String(url);
     const args = (init.body ? JSON.parse(String(init.body)) : {}) as Record<string, unknown>;
+    if (name === 'ask_quota_refund') {
+      refunds.push({ name, args });
+      if (o.refundReply) return o.refundReply();
+      if (!open.has(String(args.p_reservation)) || refunded >= Number(args.p_user_refund_limit)) return new Response(JSON.stringify({ refunded: false }));
+      open.delete(String(args.p_reservation));
+      refunded += 1;
+      state.user -= 1;
+      state.global -= 1;
+      return new Response(JSON.stringify({ refunded: true, status: 'ok', user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00' }));
+    }
     if (name !== 'ask_quota_reserve') {
       other.push({ name, args });
       const answer = o.backend?.[name.split('?')[0]!.split('/').at(-1)!];
@@ -40,20 +60,29 @@ const setup = (o: Options = {}) => {
     signals.push(init.signal);
     if (o.reply) return o.reply();
     const status = state.global >= Number(args.p_global_day_limit) ? 'global_limit' : state.user >= Number(args.p_user_day_limit) ? 'user_limit' : 'ok';
+    let reservation: string | null = null;
     if (status === 'ok') {
       state.user += 1;
       state.global += 1;
+      reservation = `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`;
+      open.add(reservation);
     }
-    return new Response(JSON.stringify({ status, user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00' }));
+    return new Response(JSON.stringify({ status, user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00', reservation }));
   }) as typeof fetch;
-  const handler = createHandler({
-    env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'gemini-key', groqKey: '', extraOrigins: ['https://site.example'] },
-    fetch: fakeFetch,
-    log: (e) => logs.push(e),
-  });
+  const handler = createHandler(
+    {
+      env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'gemini-key', groqKey: '', extraOrigins: ['https://site.example'] },
+      fetch: fakeFetch,
+      log: (e) => logs.push(e),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    },
+    o.limits,
+  );
   const post = (body: unknown, headers: Record<string, string> = { 'cf-connecting-ip': '203.0.113.7' }) =>
     handler(new Request('https://x/ask', { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }));
-  return { handler, post, rpc, other, logs, signals };
+  return { handler, post, rpc, refunds, other, logs, signals, sleeps, state };
 };
 
 const read = async (res: Response): Promise<AskResponse> => askResponseSchema.parse(await res.json());
@@ -188,7 +217,11 @@ test('deadline: a stuck retrieval ends the request as ai_unavailable, counted, a
     const name = String(url).split('/rpc/')[1] ?? 'select';
     calls.push(name);
     if (name === 'ask_quota_reserve') {
-      return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' }));
+      return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00', reservation: RID }));
+    }
+    if (name === 'ask_quota_refund') {
+      assert.equal(init.signal!.aborted, false, 'the refund has time of its own');
+      return new Response(JSON.stringify({ refunded: true, status: 'ok', user_used: 0, global_used: 0, resets_at: '2026-12-05T00:00:00+00:00' }));
     }
     if (name === 'ask_log_add') {
       assert.equal(init.signal!.aborted, false, 'the log write has time of its own');
@@ -206,8 +239,8 @@ test('deadline: a stuck retrieval ends the request as ai_unavailable, counted, a
   assert.ok(Date.now() - started < 2000, 'cut by the deadline, not by the 8 s call limit');
   const b = await read(res);
   assert.equal(b.status, 'ai_unavailable');
-  assert.equal(b.quota.user_remaining, userPerDay - 1);
-  assert.equal(calls.at(-1), 'ask_log_add');
+  assert.equal(b.quota.user_remaining, userPerDay, 'ai_unavailable: the unit is given back');
+  assert.deepEqual(calls.slice(-2).sort(), ['ask_log_add', 'ask_quota_refund']);
 });
 
 test('deadline: a stuck model call is cut too, and the log write has its own limit', async () => {
@@ -217,7 +250,7 @@ test('deadline: a stuck model call is cut too, and the log write has its own lim
     const name = target.includes(':generateContent') ? 'model' : (target.split('/rpc/')[1] ?? 'select');
     names.push(name);
     const reply = (x: unknown) => new Response(JSON.stringify(x));
-    if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' });
+    if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00', reservation: RID });
     if (name === 'ask_embedding_reserve') return reply('user_limit');
     if (name === 'search_documents') return reply([{ id: 1 }]);
     if (name === 'ask_context') {
@@ -267,7 +300,7 @@ test('server → client: the site’s own validator keeps an answer of the handl
       search_documents: () => new Response(JSON.stringify([{ id: 11 }])),
       ask_context: () => new Response(JSON.stringify({ documents: [record], disputes: [] })),
       ask_embedding_reserve: () => new Response(JSON.stringify('user_limit')), // full-text only
-      'gemini-3.5-flash-lite:generateContent': () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] })),
+      [`${PRIMARY}:generateContent`]: () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] })),
     },
   });
   const res = await t.post({ question: 'калій' });
@@ -277,4 +310,162 @@ test('server → client: the site’s own validator keeps an answer of the handl
   assert.deepEqual(shown, JSON.parse(body));
   assert.deepEqual(shown.sources.map((x) => [x.id, x.url, x.summary]), [[11, record.url, 'Підсумок запису']]);
   assert.ok(!body.includes(record.text_clean));
+});
+
+// ---------------------------------------------------------------- provider retry (#35) and quota refund (#36)
+
+const RECORD = { id: 11, source_id: 't', source_name: 'Тестове джерело', doc_type: 'transcript', question: null, key_facts: 'Підсумок запису', text_clean: 'Повний текст запису.', language: 'uk', url: 'https://example.org/v?t=10', media_title: 'Відео', timestamp_start: 10, timestamp_end: 20, date: '2024-03-01', date_approx: true, speaker_roles: [], crops: ['sweet_cherry'], content_hash: 'h11', neighbor_of: null };
+const OUTPUT = { claims: [{ id: 'c1', text: 'Твердження з джерела.', source_ids: [1], qualifier: null }], blocks: [{ view: 'answer', props: { claim_ids: ['c1'], emphasis: null } }] };
+const modelOk = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(OUTPUT) }] }, finishReason: 'STOP' }] }));
+const status = (code: number) => () => new Response('{"error":{"message":"overloaded"}}', { status: code });
+
+/** A handler whose retrieval finds one record; `primary` / `retry` answer the two Gemini models. */
+const withModels = (primary: () => Response | Promise<Response>, retry: () => Response | Promise<Response> = () => assert.fail('no retry expected'), extra: Options = {}) => {
+  const models: string[] = [];
+  const t = setup({
+    ...extra,
+    backend: {
+      search_documents: () => new Response(JSON.stringify([{ id: 11 }])),
+      ask_context: () => new Response(JSON.stringify({ documents: [RECORD], disputes: [] })),
+      ask_embedding_reserve: () => new Response(JSON.stringify('user_limit')),
+      [`${PRIMARY}:generateContent`]: () => (models.push(PRIMARY), primary()),
+      [`${RETRY}:generateContent`]: () => (models.push(RETRY), retry()),
+    },
+  });
+  return { ...t, models };
+};
+const askLog = (t: { other: { name: string; args: Record<string, unknown> }[] }) => t.other.filter((c) => c.name === 'ask_log_add').map((c) => c.args);
+
+test('config: Flash first, Flash-Lite as the one retry; the retry fits the deadline', () => {
+  assert.notEqual(PRIMARY, RETRY);
+  assert.match(PRIMARY, /flash/);
+  assert.match(RETRY, /flash-lite/);
+  assert.notEqual(aiConfig.ask.models.find((m) => m.model === PRIMARY)!.thinking, 'minimal', 'the Flash model rejects minimal');
+  const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
+  assert.ok(backoffMs >= 500 && backoffMs <= 2000);
+  assert.ok(minTimeoutMs + backoffMs < aiConfig.ask.deadlineMs);
+});
+
+test('retry: a 503, then Flash-Lite answers: ok, one counted unit, the 503 recorded, nothing refunded', async () => {
+  const t = withModels(status(503), modelOk);
+  const b = await read(await t.post({ question: 'калій' }));
+  assert.equal(b.status, 'ok');
+  assert.deepEqual(t.models, [PRIMARY, RETRY]);
+  assert.deepEqual(t.sleeps, [aiConfig.ask.retry.backoffMs]);
+  assert.equal(b.quota.user_remaining, userPerDay - 1);
+  assert.equal(t.refunds.length, 0);
+  assert.deepEqual(askLog(t).map((a) => [a.p_provider, a.p_attempts]), [['gemini', ['gemini:http:503']]]);
+});
+
+test('retry: 429 and other 5xx are retried too; a timeout, a 400 or invalid output are not', async () => {
+  for (const code of [429, 500, 502, 504]) {
+    const t = withModels(status(code), modelOk);
+    assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ok', String(code));
+    assert.deepEqual(t.models, [PRIMARY, RETRY]);
+  }
+  for (const [primary, code] of [
+    [status(400), 'gemini:http:400'],
+    [() => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
+    [() => new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), 'gemini:invalid'],
+  ] as const) {
+    const t = withModels(primary as () => Promise<Response>);
+    const b = await read(await t.post({ question: 'калій' }));
+    assert.equal(b.status, 'ai_unavailable');
+    assert.deepEqual(t.models, [PRIMARY]);
+    assert.deepEqual(askLog(t)[0]!.p_attempts, [code]);
+  }
+});
+
+test('503 twice: ai_unavailable, both attempts recorded, exactly one refund of this reservation, quota restored', async () => {
+  const t = withModels(status(503), status(503));
+  const b = await read(await t.post({ question: 'калій' }));
+  assert.equal(b.status, 'ai_unavailable');
+  assert.deepEqual(t.models, [PRIMARY, RETRY]);
+  assert.deepEqual(askLog(t)[0]!.p_attempts, ['gemini:http:503', 'gemini:http:503']);
+  assert.equal(t.refunds.length, 1);
+  assert.deepEqual(Object.keys(t.refunds[0]!.args).sort(), ['p_global_refund_limit', 'p_reservation', 'p_user_refund_limit']);
+  assert.equal(t.refunds[0]!.args.p_user_refund_limit, aiConfig.ask.quota.refunds.userPerDay);
+  assert.equal(t.refunds[0]!.args.p_global_refund_limit, aiConfig.ask.quota.refunds.globalPerDay);
+  assert.equal(t.refunds[0]!.args.p_reservation, '00000000-0000-4000-8000-000000000001');
+  assert.equal(b.quota.user_remaining, userPerDay, 'the response carries the quota after the refund');
+  assert.deepEqual([t.state.user, t.state.global], [0, 0]);
+  assert.equal(t.logs.find((e) => e.ev === 'ask')?.refunded, true);
+});
+
+test('no retry when the deadline would not leave the retry its minimum time', async () => {
+  const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
+  const t = withModels(status(503), undefined, { limits: { deadlineMs: backoffMs + minTimeoutMs - 100, logTimeoutMs: 1000 } });
+  const b = await read(await t.post({ question: 'калій' }));
+  assert.equal(b.status, 'ai_unavailable');
+  assert.deepEqual(t.models, [PRIMARY]);
+  assert.deepEqual(t.sleeps, []);
+  assert.equal(t.refunds.length, 1);
+});
+
+test('the retry sends the same request to the second model, with that model’s thinking level', async () => {
+  const t = withModels(status(503), modelOk);
+  assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ok');
+  const calls = t.other.filter((c) => c.name.includes(':generateContent')).map((c) => c.args as any);
+  assert.deepEqual(calls.map((c) => c.generationConfig.thinkingConfig.thinkingLevel), [
+    aiConfig.ask.models.find((m) => m.model === PRIMARY)!.thinking.toUpperCase(),
+    aiConfig.ask.retry.models.gemini!.thinking.toUpperCase(),
+  ]);
+  assert.deepEqual(calls[0].contents, calls[1].contents);
+});
+
+test('limit statuses are never refunded (and never recorded)', async () => {
+  for (const t of [setup({ userUsed: userPerDay }), setup({ globalUsed: globalPerDay })]) {
+    const b = await read(await t.post({ question: 'калій' }));
+    assert.match(b.status, /_limit_reached$/);
+    assert.equal(t.refunds.length, 0);
+    assert.equal(askLog(t).length, 0);
+  }
+});
+
+test('ok and not_found answers are never refunded', async () => {
+  const t = setup(); // nothing retrieved: not_found
+  assert.equal((await read(await t.post({ question: 'калій' }))).status, 'not_found');
+  const u = withModels(modelOk);
+  assert.equal((await read(await u.post({ question: 'калій' }))).status, 'ok');
+  assert.equal(t.refunds.length + u.refunds.length, 0);
+});
+
+test('parallel failed requests: each refunds only its own reservation, once; the counters never go below zero', async () => {
+  const t = withModels(status(503), status(503));
+  const n = aiConfig.ask.quota.refunds.userPerDay;
+  const answers = await Promise.all(Array.from({ length: n }, () => t.post({ question: 'калій' }).then(read)));
+  assert.ok(answers.every((b) => b.status === 'ai_unavailable'));
+  assert.equal(t.refunds.length, n);
+  assert.equal(new Set(t.refunds.map((r) => r.args.p_reservation)).size, n, 'one refund per reservation');
+  assert.deepEqual([t.state.user, t.state.global], [0, 0]);
+});
+
+test('a failed refund changes nothing for the user: ai_unavailable with the reserved quota state, logged as a code', async () => {
+  for (const refundReply of [() => new Response('boom', { status: 500 }), () => new Response(JSON.stringify({ refunded: 'yes' }))]) {
+    const t = withModels(status(503), status(503), { refundReply });
+    const b = await read(await t.post({ question: 'калій' }));
+    assert.equal(b.status, 'ai_unavailable');
+    assert.equal(b.quota.user_remaining, userPerDay - 1);
+    assert.ok(t.logs.some((e) => e.ev === 'error' && e.kind === 'refund'));
+  }
+  // an already refunded or unknown id: nothing given back, the reserved state stays
+  const t = withModels(status(503), status(503), { refundReply: () => new Response(JSON.stringify({ refunded: false })) });
+  assert.equal((await read(await t.post({ question: 'калій' }))).quota.user_remaining, userPerDay - 1);
+});
+
+test('an ok reservation without a reservation id fails closed before any model call', async () => {
+  assert.throws(() => toReservation({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00Z' }));
+  assert.throws(() => toReservation({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00Z', reservation: 'x' }));
+  assert.doesNotThrow(() => toReservation({ status: 'user_limit', user_used: 20, global_used: 1, resets_at: '2026-12-05T00:00:00Z', reservation: null }));
+});
+
+test('past the daily refund cap a failed question stays counted, and the answer says so', async () => {
+  const t = withModels(status(503), status(503));
+  const cap = aiConfig.ask.quota.refunds.userPerDay;
+  let last!: AskResponse;
+  for (let i = 0; i <= cap; i++) last = await read(await t.post({ question: 'калій' }));
+  assert.equal(last.status, 'ai_unavailable');
+  assert.equal(last.quota.user_remaining, userPerDay - 1);
+  assert.equal(t.state.user, 1);
+  assert.equal(t.logs.at(-1)?.refunded, false);
 });

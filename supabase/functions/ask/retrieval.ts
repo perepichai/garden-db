@@ -100,6 +100,8 @@ export const buildContext = (ranked: readonly number[], documents: readonly Cont
 /** Provider keys of `ask`; the Groq key is unused while Groq is not enabled (ai.config.ts). */
 export interface AskDeps extends VectorDeps {
   env: VectorDeps['env'] & { groqKey: string };
+  /** The pause before a provider retry; tests pass a fast one. Default: a real timer. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export const retrieve = async (

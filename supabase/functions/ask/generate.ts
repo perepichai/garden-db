@@ -4,7 +4,7 @@ import { finishAnswer, type Finished } from './answer.ts';
 import { assemble, estimateTokens, type Assembled } from './context.ts';
 import { SYSTEM_PROMPT, userMessage } from './prompt.ts';
 import { providerSchema } from './provider-schema.ts';
-import { callModel, type ModelRequest } from './providers.ts';
+import { callModel, type ModelReply, type ModelRequest } from './providers.ts';
 import type { Retrieval } from './retrieval.ts';
 
 export type Keys = Record<ProviderConfig['id'], string>;
@@ -26,24 +26,62 @@ export interface Generated extends Finished {
   tokens?: { input: number | null; output: number | null; thinking: number | null };
 }
 
-/** Null answer = every enabled provider failed (or none has a key): the caller answers `ai_unavailable`. */
+export interface GenerateOptions {
+  /** Date.now() value at which the request's deadline cuts every call: a retry is made only if it fits before it. */
+  deadlineAt: number;
+  enabled?: readonly ProviderConfig['id'][];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A reply worth one retry with the provider's second model: the provider is overloaded (5xx) or rate-limited (429). */
+const retryable = (reply: ModelReply): boolean =>
+  !reply.ok && reply.status !== undefined && (reply.status === 429 || (reply.status >= 500 && reply.status <= 599));
+
+/** The retry settings of a provider, its timeout cut to what the deadline leaves; null = no retry. */
+const retryOf = (p: ProviderConfig, deadlineAt: number): ProviderConfig | null => {
+  const { models, backoffMs, minTimeoutMs } = aiConfig.ask.retry;
+  const second = models[p.id];
+  if (!second) return null;
+  const left = deadlineAt - Date.now() - backoffMs;
+  if (left < minTimeoutMs) return null;
+  return { ...p, ...second, timeoutMs: Math.min(p.timeoutMs, left) };
+};
+
+/**
+ * Null answer = every enabled provider failed (or none has a key): the caller answers `ai_unavailable`. Each provider
+ * gets at most one retry (`ask.retry`); every failed attempt, the retry included, leaves one code in `attempts`.
+ */
 export const generate = async (
   fetcher: typeof fetch,
   keys: Keys,
   r: Retrieval,
   question: string,
-  enabled: readonly ProviderConfig['id'][] = aiConfig.ask.providers,
+  { deadlineAt, enabled = aiConfig.ask.providers, sleep = pause }: GenerateOptions,
 ): Promise<Generated | { answer: null; attempts: string[] }> => {
+  if (!Number.isFinite(deadlineAt)) throw new Error('generate needs the request deadline');
   const attempts: string[] = [];
+  const failed = (p: ProviderConfig, reply: Extract<ModelReply, { ok: false }>): void => {
+    attempts.push(`${p.id}:${reply.reason}${reply.status ? `:${reply.status}` : ''}`);
+  };
   for (const id of enabled) {
     const p = aiConfig.ask.models.find((m) => m.id === id);
     if (!p) throw new Error(`no settings for provider ${id}`);
     if (!keys[p.id]) continue;
     const { request, context } = buildRequest(r, question, p);
     if (context.entries.length === 0) continue;
-    const reply = await callModel(fetcher, p, keys[p.id], request);
+    let reply = await callModel(fetcher, p, keys[p.id], request);
+    if (!reply.ok && retryable(reply)) {
+      failed(p, reply);
+      const second = retryOf(p, deadlineAt);
+      if (!second) continue;
+      await sleep(aiConfig.ask.retry.backoffMs);
+      // the same request: the second model shares the provider's input budget, so the context is the same
+      reply = await callModel(fetcher, second, keys[p.id], request);
+    }
     if (!reply.ok) {
-      attempts.push(`${p.id}:${reply.reason}${reply.status ? `:${reply.status}` : ''}`);
+      failed(p, reply);
       continue;
     }
     const finished = finishAnswer(reply.output, { entries: context.entries, disputes: r.disputes, synonyms: r.synonyms, question });
