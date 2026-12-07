@@ -12,8 +12,7 @@ import { parseQuestion } from './parse.ts';
 import { toReservation } from './quota.ts';
 
 const { userPerDay, globalPerDay } = aiConfig.ask.quota;
-const PRIMARY = aiConfig.ask.models.find((m) => m.id === 'gemini')!.model;
-const RETRY = aiConfig.ask.retry.models.gemini!.model;
+const MODEL = aiConfig.ask.models.find((m) => m.id === 'gemini')!.model;
 const RID = '00000000-0000-4000-8000-000000000001';
 
 interface Options {
@@ -300,7 +299,7 @@ test('server → client: the site’s own validator keeps an answer of the handl
       search_documents: () => new Response(JSON.stringify([{ id: 11 }])),
       ask_context: () => new Response(JSON.stringify({ documents: [record], disputes: [] })),
       ask_embedding_reserve: () => new Response(JSON.stringify('user_limit')), // full-text only
-      [`${PRIMARY}:generateContent`]: () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] })),
+      [`${MODEL}:generateContent`]: () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] })),
     },
   });
   const res = await t.post({ question: 'калій' });
@@ -319,98 +318,148 @@ const OUTPUT = { claims: [{ id: 'c1', text: 'Твердження з джере�
 const modelOk = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(OUTPUT) }] }, finishReason: 'STOP' }] }));
 const status = (code: number) => () => new Response('{"error":{"message":"overloaded"}}', { status: code });
 
-/** A handler whose retrieval finds one record; `primary` / `retry` answer the two Gemini models. */
-const withModels = (primary: () => Response | Promise<Response>, retry: () => Response | Promise<Response> = () => assert.fail('no retry expected'), extra: Options = {}) => {
-  const models: string[] = [];
+/** A handler whose retrieval finds one record; the model answers the given replies in order (more calls fail the test). */
+const withModel = (replies: (() => Response | Promise<Response>)[], extra: Options = {}) => {
+  let calls = 0;
   const t = setup({
     ...extra,
     backend: {
       search_documents: () => new Response(JSON.stringify([{ id: 11 }])),
       ask_context: () => new Response(JSON.stringify({ documents: [RECORD], disputes: [] })),
       ask_embedding_reserve: () => new Response(JSON.stringify('user_limit')),
-      [`${PRIMARY}:generateContent`]: () => (models.push(PRIMARY), primary()),
-      [`${RETRY}:generateContent`]: () => (models.push(RETRY), retry()),
+      [`${MODEL}:generateContent`]: () => (replies[calls++] ?? (() => assert.fail(`unexpected model call ${calls}`)))(),
     },
   });
-  return { ...t, models };
+  return { ...t, calls: () => calls };
 };
 const askLog = (t: { other: { name: string; args: Record<string, unknown> }[] }) => t.other.filter((c) => c.name === 'ask_log_add').map((c) => c.args);
+const timeout = () => Promise.reject(new DOMException('t', 'TimeoutError'));
 
-test('config: Flash first, Flash-Lite as the one retry; the retry fits the deadline', () => {
-  assert.notEqual(PRIMARY, RETRY);
-  assert.match(PRIMARY, /flash/);
-  assert.match(RETRY, /flash-lite/);
-  assert.notEqual(aiConfig.ask.models.find((m) => m.model === PRIMARY)!.thinking, 'minimal', 'the Flash model rejects minimal');
-  const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
+test('config: Flash-Lite only; two attempts and the pause fit the deadline', () => {
+  assert.equal(MODEL, 'gemini-3.5-flash-lite');
+  assert.deepEqual(aiConfig.ask.models.filter((m) => aiConfig.ask.providers.includes(m.id)).map((m) => m.model), [MODEL]);
+  const gemini = aiConfig.ask.models.find((m) => m.id === 'gemini')!;
+  assert.equal(gemini.thinking, 'minimal');
+  const { backoffMs, minTimeoutMs, maxRetryAfterMs } = aiConfig.ask.retry;
   assert.ok(backoffMs >= 500 && backoffMs <= 2000);
-  assert.ok(minTimeoutMs + backoffMs < aiConfig.ask.deadlineMs);
+  assert.ok(2 * gemini.timeoutMs + backoffMs < aiConfig.ask.deadlineMs, 'both attempts fit');
+  assert.ok(minTimeoutMs < gemini.timeoutMs);
+  assert.equal(maxRetryAfterMs, 3000);
 });
 
-test('retry: a 503, then Flash-Lite answers: ok, one counted unit, the 503 recorded, nothing refunded', async () => {
-  const t = withModels(status(503), modelOk);
+test('retry: a timeout, then the same model answers: ok, one counted unit, the timeout recorded, nothing refunded', async () => {
+  const t = withModel([timeout, modelOk]);
   const b = await read(await t.post({ question: 'калій' }));
   assert.equal(b.status, 'ok');
-  assert.deepEqual(t.models, [PRIMARY, RETRY]);
+  assert.equal(t.calls(), 2);
   assert.deepEqual(t.sleeps, [aiConfig.ask.retry.backoffMs]);
   assert.equal(b.quota.user_remaining, userPerDay - 1);
   assert.equal(t.refunds.length, 0);
-  assert.deepEqual(askLog(t).map((a) => [a.p_provider, a.p_attempts]), [['gemini', ['gemini:http:503']]]);
+  assert.deepEqual(askLog(t).map((a) => [a.p_provider, a.p_attempts]), [['gemini', ['gemini:timeout']]]);
 });
 
-test('retry: 429 and other 5xx are retried too; a timeout, a 400 or invalid output are not', async () => {
-  for (const code of [429, 500, 502, 504]) {
-    const t = withModels(status(code), modelOk);
+test('retry: a 503, then ok; 429 and other 5xx are retried too', async () => {
+  for (const code of [503, 429, 500, 502, 504]) {
+    const t = withModel([status(code), modelOk]);
     assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ok', String(code));
-    assert.deepEqual(t.models, [PRIMARY, RETRY]);
+    assert.equal(t.calls(), 2);
+    assert.deepEqual(askLog(t)[0]!.p_attempts, [code === 429 ? 'gemini:rate:429' : `gemini:http:${code}`]);
   }
-  for (const [primary, code] of [
+});
+
+test('no retry on other 4xx or invalid output', async () => {
+  for (const [reply, code] of [
     [status(400), 'gemini:http:400'],
-    [() => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
+    [status(403), 'gemini:http:403'],
+    [status(404), 'gemini:http:404'],
     [() => new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), 'gemini:invalid'],
   ] as const) {
-    const t = withModels(primary as () => Promise<Response>);
-    const b = await read(await t.post({ question: 'калій' }));
-    assert.equal(b.status, 'ai_unavailable');
-    assert.deepEqual(t.models, [PRIMARY]);
+    const t = withModel([reply]);
+    assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ai_unavailable');
+    assert.equal(t.calls(), 1);
+    assert.deepEqual(t.sleeps, []);
     assert.deepEqual(askLog(t)[0]!.p_attempts, [code]);
   }
 });
 
-test('503 twice: ai_unavailable, both attempts recorded, exactly one refund of this reservation, quota restored', async () => {
-  const t = withModels(status(503), status(503));
-  const b = await read(await t.post({ question: 'калій' }));
-  assert.equal(b.status, 'ai_unavailable');
-  assert.deepEqual(t.models, [PRIMARY, RETRY]);
-  assert.deepEqual(askLog(t)[0]!.p_attempts, ['gemini:http:503', 'gemini:http:503']);
-  assert.equal(t.refunds.length, 1);
-  assert.deepEqual(Object.keys(t.refunds[0]!.args).sort(), ['p_global_refund_limit', 'p_reservation', 'p_user_refund_limit']);
-  assert.equal(t.refunds[0]!.args.p_user_refund_limit, aiConfig.ask.quota.refunds.userPerDay);
-  assert.equal(t.refunds[0]!.args.p_global_refund_limit, aiConfig.ask.quota.refunds.globalPerDay);
-  assert.equal(t.refunds[0]!.args.p_reservation, '00000000-0000-4000-8000-000000000001');
-  assert.equal(b.quota.user_remaining, userPerDay, 'the response carries the quota after the refund');
-  assert.deepEqual([t.state.user, t.state.global], [0, 0]);
-  assert.equal(t.logs.find((e) => e.ev === 'ask')?.refunded, true);
+test('two failures: ai_unavailable, both attempts recorded, exactly one refund of this reservation, quota restored', async () => {
+  for (const replies of [[status(503), status(503)], [timeout, timeout], [status(429), timeout]]) {
+    const t = withModel(replies);
+    const b = await read(await t.post({ question: 'калій' }));
+    assert.equal(b.status, 'ai_unavailable');
+    assert.equal(t.calls(), 2);
+    assert.equal((askLog(t)[0]!.p_attempts as string[]).length, 2);
+    assert.equal(t.refunds.length, 1);
+    assert.deepEqual(Object.keys(t.refunds[0]!.args).sort(), ['p_global_refund_limit', 'p_reservation', 'p_user_refund_limit']);
+    assert.equal(t.refunds[0]!.args.p_reservation, '00000000-0000-4000-8000-000000000001');
+    assert.equal(b.quota.user_remaining, userPerDay, 'the response carries the quota after the refund');
+    assert.deepEqual([t.state.user, t.state.global], [0, 0]);
+    assert.equal(t.logs.find((e) => e.ev === 'ask')?.refunded, true);
+  }
 });
 
-test('no retry when the deadline would not leave the retry its minimum time', async () => {
+test('no retry when less than the minimum time of the deadline remains', async () => {
   const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
-  const t = withModels(status(503), undefined, { limits: { deadlineMs: backoffMs + minTimeoutMs - 100, logTimeoutMs: 1000 } });
-  const b = await read(await t.post({ question: 'калій' }));
-  assert.equal(b.status, 'ai_unavailable');
-  assert.deepEqual(t.models, [PRIMARY]);
-  assert.deepEqual(t.sleeps, []);
-  assert.equal(t.refunds.length, 1);
+  for (const reply of [status(503), timeout]) {
+    const t = withModel([reply], { limits: { deadlineMs: backoffMs + minTimeoutMs - 100, logTimeoutMs: 1000 } });
+    assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ai_unavailable');
+    assert.equal(t.calls(), 1);
+    assert.deepEqual(t.sleeps, []);
+    assert.equal(t.refunds.length, 1);
+  }
 });
 
-test('the retry sends the same request to the second model, with that model’s thinking level', async () => {
-  const t = withModels(status(503), modelOk);
+test('no retry when the provider asks to wait longer than 3 s (Retry-After header or Gemini retryDelay); a short wait is retried', async () => {
+  const long = [
+    () => new Response('{}', { status: 429, headers: { 'retry-after': '10' } }),
+    () => new Response('{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"17s"}]}}', { status: 429 }),
+    () => new Response('{}', { status: 503, headers: { 'retry-after': new Date(Date.now() + 60_000).toUTCString() } }),
+  ];
+  for (const reply of long) {
+    const t = withModel([reply]);
+    assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ai_unavailable');
+    assert.equal(t.calls(), 1);
+  }
+  const short = withModel([() => new Response('{}', { status: 503, headers: { 'retry-after': '2' } }), modelOk]);
+  assert.equal((await read(await short.post({ question: 'калій' }))).status, 'ok');
+  assert.equal(short.calls(), 2);
+  assert.deepEqual(short.sleeps, [2000], 'the pause honours the provider’s shorter-than-3-s wait');
+});
+
+test('a model call cut by the overall deadline counts as a timeout and is not retried (no room left)', async () => {
+  const names: string[] = [];
+  const fake = (async (url: unknown, init: RequestInit) => {
+    const target = String(url);
+    const name = target.includes(':generateContent') ? 'model' : (target.split('/rpc/')[1] ?? 'select');
+    names.push(name);
+    const reply = (x: unknown) => new Response(JSON.stringify(x));
+    if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00', reservation: RID });
+    if (name === 'ask_quota_refund') return reply({ refunded: true, status: 'ok', user_used: 0, global_used: 0, resets_at: '2026-12-05T00:00:00+00:00' });
+    if (name === 'ask_embedding_reserve') return reply('user_limit');
+    if (name === 'search_documents') return reply([{ id: 11 }]);
+    if (name === 'ask_context') return reply({ documents: [RECORD], disputes: [] });
+    if (name === 'model') return hang(init);
+    return name === 'ask_log_add' ? new Response(null, { status: 204 }) : reply(name === 'select' ? [] : null);
+  }) as typeof fetch;
+  const logs: Record<string, unknown>[] = [];
+  const sleeps: number[] = [];
+  const handler = createHandler(
+    { env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'k', groqKey: '', extraOrigins: [] }, fetch: fake, log: (e) => logs.push(e), sleep: async (ms) => void sleeps.push(ms) },
+    { deadlineMs: 300, logTimeoutMs: 500 },
+  );
+  const b = await read(await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question: 'калій' }) })));
+  assert.equal(b.status, 'ai_unavailable');
+  assert.equal(names.filter((n) => n === 'model').length, 1);
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(logs.find((e) => e.ev === 'ask')?.attempts, ['gemini:timeout']);
+});
+
+test('the retry sends the same request to the same model', async () => {
+  const t = withModel([status(503), modelOk]);
   assert.equal((await read(await t.post({ question: 'калій' }))).status, 'ok');
-  const calls = t.other.filter((c) => c.name.includes(':generateContent')).map((c) => c.args as any);
-  assert.deepEqual(calls.map((c) => c.generationConfig.thinkingConfig.thinkingLevel), [
-    aiConfig.ask.models.find((m) => m.model === PRIMARY)!.thinking.toUpperCase(),
-    aiConfig.ask.retry.models.gemini!.thinking.toUpperCase(),
-  ]);
-  assert.deepEqual(calls[0].contents, calls[1].contents);
+  const calls = t.other.filter((c) => c.name.includes(':generateContent'));
+  assert.deepEqual(calls.map((c) => c.name.split('/').at(-1)), [`${MODEL}:generateContent`, `${MODEL}:generateContent`]);
+  assert.deepEqual(calls[0]!.args, calls[1]!.args);
 });
 
 test('limit statuses are never refunded (and never recorded)', async () => {
@@ -425,13 +474,13 @@ test('limit statuses are never refunded (and never recorded)', async () => {
 test('ok and not_found answers are never refunded', async () => {
   const t = setup(); // nothing retrieved: not_found
   assert.equal((await read(await t.post({ question: 'калій' }))).status, 'not_found');
-  const u = withModels(modelOk);
+  const u = withModel([modelOk]);
   assert.equal((await read(await u.post({ question: 'калій' }))).status, 'ok');
   assert.equal(t.refunds.length + u.refunds.length, 0);
 });
 
 test('parallel failed requests: each refunds only its own reservation, once; the counters never go below zero', async () => {
-  const t = withModels(status(503), status(503));
+  const t = withModel([status(503), status(503)]);
   const n = aiConfig.ask.quota.refunds.userPerDay;
   const answers = await Promise.all(Array.from({ length: n }, () => t.post({ question: 'калій' }).then(read)));
   assert.ok(answers.every((b) => b.status === 'ai_unavailable'));
@@ -442,14 +491,14 @@ test('parallel failed requests: each refunds only its own reservation, once; the
 
 test('a failed refund changes nothing for the user: ai_unavailable with the reserved quota state, logged as a code', async () => {
   for (const refundReply of [() => new Response('boom', { status: 500 }), () => new Response(JSON.stringify({ refunded: 'yes' }))]) {
-    const t = withModels(status(503), status(503), { refundReply });
+    const t = withModel([status(503), status(503)], { refundReply });
     const b = await read(await t.post({ question: 'калій' }));
     assert.equal(b.status, 'ai_unavailable');
     assert.equal(b.quota.user_remaining, userPerDay - 1);
     assert.ok(t.logs.some((e) => e.ev === 'error' && e.kind === 'refund'));
   }
   // an already refunded or unknown id: nothing given back, the reserved state stays
-  const t = withModels(status(503), status(503), { refundReply: () => new Response(JSON.stringify({ refunded: false })) });
+  const t = withModel([status(503), status(503)], { refundReply: () => new Response(JSON.stringify({ refunded: false })) });
   assert.equal((await read(await t.post({ question: 'калій' }))).quota.user_remaining, userPerDay - 1);
 });
 
@@ -460,7 +509,7 @@ test('an ok reservation without a reservation id fails closed before any model c
 });
 
 test('past the daily refund cap a failed question stays counted, and the answer says so', async () => {
-  const t = withModels(status(503), status(503));
+  const t = withModel([status(503), status(503)]);
   const cap = aiConfig.ask.quota.refunds.userPerDay;
   let last!: AskResponse;
   for (let i = 0; i <= cap; i++) last = await read(await t.post({ question: 'калій' }));

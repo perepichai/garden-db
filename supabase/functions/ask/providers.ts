@@ -12,7 +12,22 @@ export const FAILURE_REASONS = ['rate', 'timeout', 'http', 'invalid'] as const;
 
 export type ModelReply =
   | { ok: true; output: unknown; usage: { input: number | null; output: number | null; thinking: number | null } }
-  | { ok: false; reason: (typeof FAILURE_REASONS)[number]; status?: number; detail?: string };
+  | { ok: false; reason: (typeof FAILURE_REASONS)[number]; status?: number; detail?: string; retryAfterMs?: number };
+
+/**
+ * How long the provider asks us to wait, in ms: the `Retry-After` header (seconds or an HTTP date) or, for Gemini, the
+ * `retryDelay` of a RetryInfo detail in the error body («"retryDelay": "17s"»). Undefined when neither is given.
+ */
+export const retryAfterMs = (headers: Headers, body: string, now = Date.now()): number | undefined => {
+  const h = headers.get('retry-after')?.trim();
+  if (h) {
+    if (/^\d+(\.\d+)?$/.test(h)) return Math.round(Number(h) * 1000);
+    const at = Date.parse(h);
+    if (!Number.isNaN(at)) return Math.max(at - now, 0);
+  }
+  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  return m ? Math.round(Number(m[1]) * 1000) : undefined;
+};
 
 interface Wire {
   url: string;
@@ -85,9 +100,12 @@ export const callModel = async (
       signal: AbortSignal.timeout(provider.timeoutMs),
     });
     if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 600);
+      const body = await res.text().catch(() => '');
+      const detail = body.slice(0, 600);
+      const wait = retryAfterMs(res.headers, body);
       // 413: Groq's reply to a request over its token limit
-      return { ok: false, reason: res.status === 429 || res.status === 413 ? 'rate' : 'http', status: res.status, detail };
+      const reason = res.status === 429 || res.status === 413 ? 'rate' : 'http';
+      return { ok: false, reason, status: res.status, detail, ...(wait === undefined ? {} : { retryAfterMs: wait }) };
     }
     j = await res.json();
   } catch (e) {
