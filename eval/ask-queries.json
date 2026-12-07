@@ -1,0 +1,22 @@
+{"version":1,"note":"Questions for the manual `ask` check (npm run eval:ask). Our own wording; expectations only, no record text. status = required; views / timing / conflict / clarified depend on the model and the data: reported as warnings.","questions":[
+  {"id":"fly-treatment","intent":"answer","question":"чим обробити від вишневої мухи","expect":{"status":"ok","views":["answer","value_list"]}},
+  {"id":"potassium","intent":"answer","question":"калій","expect":{"status":"ok","views":["answer"]}},
+  {"id":"bloom-frost","intent":"answer","question":"заморозки під час цвітіння","expect":{"status":"ok","views":["answer"]}},
+  {"id":"cracking-lapins","intent":"answer","question":"розтріскування Lapins","expect":{"status":"ok","views":["answer"]}},
+  {"id":"ufo-planting","intent":"answer","question":"схема посадки UFO","expect":{"status":"ok","views":["answer"]}},
+  {"id":"potassium-ru","intent":"answer","question":"чем подкормить черешню калием","expect":{"status":"ok","views":["answer"]}},
+  {"id":"kordia","intent":"variety","question":"розкажи про Кордію","expect":{"status":"ok","views":["variety_card"]}},
+  {"id":"lapins","intent":"variety","question":"розкажи про сорт Лапінс","expect":{"status":"ok","views":["variety_card"]}},
+  {"id":"rita-alleles","intent":"variety","question":"Rita S-алелі","expect":{"status":"ok","views":["variety_card","answer"]},"clarified":2},
+  {"id":"summit-lapins","intent":"compare","question":"Порівняй Summit і Lapins на ВСЛ-2","expect":{"status":"ok","views":["comparison"]}},
+  {"id":"kordia-regina","intent":"compare","question":"Що краще: Кордія чи Регіна?","expect":{"status":"ok","views":["comparison"]}},
+  {"id":"kordia-pollinators","intent":"list","question":"Які запилювачі для Кордії?","expect":{"status":"ok","views":["value_list"]}},
+  {"id":"folfer-pollinator","intent":"list","question":"запилювач для Фолфера","expect":{"status":"ok","views":["value_list","answer"]}},
+  {"id":"kerbing-time","intent":"timing","question":"кербовка коли","expect":{"status":"ok","views":["answer"]},"timing":true},
+  {"id":"fly-time","intent":"timing","question":"коли обробляти черешню від вишневої мухи","expect":{"status":"ok","views":["answer","disputes"]},"conflict":true},
+  {"id":"rita-ripening","intent":"answer","question":"Коли достигає черешня Rita?","expect":{"status":"ok","views":["answer","disputes","variety_card"]},"conflict":true},
+  {"id":"drip-cracking","intent":"answer","question":"Чи впливає крапельний полив на розтріскування черешні?","expect":{"status":"ok","views":["answer","disputes"]},"conflict":true},
+  {"id":"peach-leaf-curl","intent":"answer","question":"що робити з курчавістю персика","expect":{"status":"ok","views":["answer","disputes"]},"conflict":true},
+  {"id":"mango","intent":"not_found","question":"як вирощувати манго","expect":{"status":"not_found","reason":"any"}},
+  {"id":"exchange-rate","intent":"not_found","question":"який сьогодні курс долара","expect":{"status":"not_found","reason":"any"}}
+]}
