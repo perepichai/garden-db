@@ -35,18 +35,23 @@ export interface GenerateOptions {
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A reply worth one retry with the provider's second model: the provider is overloaded (5xx) or rate-limited (429). */
-const retryable = (reply: ModelReply): boolean =>
-  !reply.ok && reply.status !== undefined && (reply.status === 429 || (reply.status >= 500 && reply.status <= 599));
+/**
+ * A failure worth one retry: overloaded (5xx), rate-limited (429) or too slow (timeout). Not when the provider asks
+ * for a longer pause than `ask.retry.maxRetryAfterMs`: a retry inside it would only fail again. Other 4xx and invalid
+ * output are not retried.
+ */
+const retryable = (reply: Extract<ModelReply, { ok: false }>): boolean => {
+  if ((reply.retryAfterMs ?? 0) > aiConfig.ask.retry.maxRetryAfterMs) return false;
+  if (reply.reason === 'timeout') return true;
+  return reply.status !== undefined && (reply.status === 429 || (reply.status >= 500 && reply.status <= 599));
+};
 
-/** The retry settings of a provider, its timeout cut to what the deadline leaves; null = no retry. */
+/** The same model again, its timeout cut to what the deadline leaves after the pause; null = no room for a retry. */
 const retryOf = (p: ProviderConfig, deadlineAt: number): ProviderConfig | null => {
-  const { models, backoffMs, minTimeoutMs } = aiConfig.ask.retry;
-  const second = models[p.id];
-  if (!second) return null;
+  const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
   const left = deadlineAt - Date.now() - backoffMs;
   if (left < minTimeoutMs) return null;
-  return { ...p, ...second, timeoutMs: Math.min(p.timeoutMs, left) };
+  return { ...p, timeoutMs: Math.min(p.timeoutMs, left) };
 };
 
 /**
@@ -74,11 +79,10 @@ export const generate = async (
     let reply = await callModel(fetcher, p, keys[p.id], request);
     if (!reply.ok && retryable(reply)) {
       failed(p, reply);
-      const second = retryOf(p, deadlineAt);
-      if (!second) continue;
+      const again = retryOf(p, deadlineAt);
+      if (!again) continue;
       await sleep(aiConfig.ask.retry.backoffMs);
-      // the same request: the second model shares the provider's input budget, so the context is the same
-      reply = await callModel(fetcher, second, keys[p.id], request);
+      reply = await callModel(fetcher, again, keys[p.id], request); // the same model, the same request
     }
     if (!reply.ok) {
       failed(p, reply);

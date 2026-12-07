@@ -18,14 +18,14 @@ export interface ProviderConfig {
 const models: readonly ProviderConfig[] = [
   {
     id: 'gemini',
-    // Stable, Free tier «Free of charge» (pricing page, read 2026-12-07). It rejects thinking level `minimal`.
-    // Owner decision 2026-12-07: Flash first, Flash-Lite as the one retry (`ask.retry`).
-    model: 'gemini-3.8-flash',
+    // Owner decision 2026-12-07 (after Flash timed out live): Flash-Lite only, retried once on the same model.
+    model: 'gemini-3.5-flash-lite',
     inputBudgetTokens: 12_000,
     maxOutputTokens: 800,
     charsPerToken: 3,
-    thinking: 'low',
-    timeoutMs: 20_000,
+    thinking: 'minimal',
+    // two attempts + the pause fit the 28 s deadline (ask.deadlineMs)
+    timeoutMs: 12_000,
     // The docs publish NO per-model free-tier numbers: they are shown per project in AI Studio (aistudio.google.com/rate-limit).
     limits: { rpm: null, rpd: null, tpm: null, tpd: null },
   },
@@ -90,15 +90,13 @@ export const aiConfig = {
     // Enabled providers, in fallback order. Gemini only (owner decision 2026-12-05); Groq is added here later.
     providers: ['gemini'] as readonly ProviderConfig['id'][],
     models,
-    // One retry of a provider after a 5xx or 429 reply (#35, owner decision 2026-12-07), with a second model of the same
-    // provider (same key, same input budget), after a short pause, only while the request's deadline leaves it at
-    // least `minTimeoutMs`. Timeouts and invalid output are not retried.
+    // One retry of a provider on the SAME model after a 5xx, a 429 or a timeout (#35, owner decision 2026-12-07), after
+    // a short pause, only while the request's deadline leaves it at least `minTimeoutMs`, and not when the provider asks
+    // to wait longer than `maxRetryAfterMs` (Retry-After / Gemini retryDelay). Other 4xx and invalid output: no retry.
     retry: {
       backoffMs: 1_000,
       minTimeoutMs: 5_000,
-      models: { gemini: { model: 'gemini-3.5-flash-lite', thinking: 'minimal' } } as Partial<
-        Record<ProviderConfig['id'], Pick<ProviderConfig, 'model' | 'thinking'>>
-      >,
+      maxRetryAfterMs: 3_000,
     },
   },
 } as const;

@@ -146,12 +146,12 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
 test('Gemini only: when it fails the answer is ai_unavailable and Groq is never called, even with its key set', async () => {
   assert.deepEqual(aiConfig.ask.providers, ['gemini']);
   for (const [model, code] of [
-    // 429 / 5xx: one retry with the second Gemini model (#35), so two codes and two calls
+    // 429 / 5xx / timeout: one retry on the same model (#35), so two codes and two calls
     [async () => new Response('x', { status: 429 }), ['gemini:rate:429', 'gemini:rate:429']],
     [async () => new Response('x', { status: 500 }), ['gemini:http:500', 'gemini:http:500']],
     [async () => new Response('overloaded', { status: 503 }), ['gemini:http:503', 'gemini:http:503']],
     [async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] }, finishReason: 'STOP' }] })), ['gemini:invalid']],
-    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout']],
+    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout', 'gemini:timeout']],
   ] as const) {
     const t = setup({ model, groqKey: 'made-up' });
     const r = await t.ask();

@@ -304,10 +304,10 @@ test('providers with Groq enabled: Gemini first; 429, timeout, garbage -> Groq; 
   assert.equal(ok.bodies.length, 1);
   assert.equal(ok.bodies[0].generationConfig.maxOutputTokens, 800);
   assert.equal(ok.bodies[0].generationConfig.responseFormat.text.mimeType, 'APPLICATION_JSON');
-  // a 429 is retried once with Gemini's second model first (#35); a timeout or garbage goes straight to Groq
+  // a 429 or a timeout is retried once on the same model first (#35); garbage goes straight to Groq
   for (const [first, codes] of [
     [async () => new Response('x', { status: 429 }), ['gemini:rate:429', 'gemini:rate:429']],
-    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout']],
+    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout', 'gemini:timeout']],
     [async () => new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), ['gemini:invalid']],
   ] as const) {
     const r = await run(first as () => Promise<Response>);
@@ -317,11 +317,13 @@ test('providers with Groq enabled: Gemini first; 429, timeout, garbage -> Groq; 
     assert.equal(groqBody.response_format.json_schema.strict, true);
     assert.equal(groqBody.max_completion_tokens, 800);
   }
-  // Groq has no second model: its 413 / 5xx is not retried
+  // every provider gets its one retry; Groq's 413 (request over its token limit) is not retried
   const none = await run(async () => new Response('x', { status: 500 }), async () => new Response('x', { status: 503 }));
   assert.equal(none.out.answer, null);
-  assert.deepEqual(none.out.attempts, ['gemini:http:500', 'gemini:http:500', 'groq:http:503']);
-  assert.equal(none.bodies.length, 3);
+  assert.deepEqual(none.out.attempts, ['gemini:http:500', 'gemini:http:500', 'groq:http:503', 'groq:http:503']);
+  assert.equal(none.bodies.length, 4);
+  const big = await run(async () => new Response('x', { status: 400 }), async () => new Response('x', { status: 413 }));
+  assert.deepEqual(big.out.attempts, ['gemini:http:400', 'groq:rate:413']);
   const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x', { ...opts(), enabled: ['gemini', 'groq'] });
   assert.equal(noKey.answer, null);
 });

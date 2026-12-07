@@ -351,10 +351,9 @@ every question on a production build ends as «не вдалося отрима�
   left. Identical texts are one source number that cites all their records.
   | provider | model | input budget | max output | measured on 11 queries (2026-12-04) |
   |---|---|---|---|---|
-  | Gemini (only) | `gemini-3.8-flash`, retry `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens (measured with Flash-Lite, before #37: summary + question + excerpt; now far less) |
+  | Gemini (only) | `gemini-3.5-flash-lite` (12 s per attempt, one retry on the same model) | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens (measured before #37: summary + question + excerpt; now far less) |
 
-  On a 5xx or 429 of Flash: one retry with Flash-Lite after 1 s, only if the deadline still leaves it 5 s (`ask.retry`);
-  timeouts and invalid output are not retried. Flash rejects thinking level `minimal`, so it runs with `low`.
+  Model order (owner decision 2026-12-07, after Flash timed out live): Flash-Lite only; on a 5xx, 429 or timeout ONE retry on the same model after 1 s, only if the 28 s deadline still leaves 5 s and the provider does not ask to wait over 3 s (`ask.retry`).
 
   Later: Groq (Free plan only) as a second provider; its code and settings are kept, disabled by `ask.providers`.
 - **Free-tier limits** (official docs, read 2026-12-04): Google publishes **no** per-model free numbers; they are shown
