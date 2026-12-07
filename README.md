@@ -344,12 +344,14 @@ every question on a production build ends as «не вдалося отрима�
   5. entity hints: variety / rootstock / product / term names of the `synonyms` table found in the question.
 - **Context budget** (`ask/context.ts`; `ai.config.ts` → `ask.context`, `ask.models`): counted in estimated tokens
   (characters / `charsPerToken`) per provider, instructions and schema included. Found records go in search rank order,
-  each as summary line (600 chars) + question (200) + excerpt of the text (700), never the full text; the first record
-  that does not fit ends the list. Previous / next fragments only around the first 3 transcript hits, while room is
+  each ONLY as the «коротко» the site shows of it (the summary prefix of `catalogConfig.summaryChars`, the same
+  `truncateSummary()` cut; owner decision 2026-12-07, #37): no commenter question, no `text_clean`, so every claim can be
+  checked on the site. Retrieval still searches the full text. A record with an empty summary is skipped; the first
+  record that does not fit ends the list. Previous / next fragments only around the first 3 transcript hits, while room is
   left. Identical texts are one source number that cites all their records.
   | provider | model | input budget | max output | measured on 11 queries (2026-12-04) |
   |---|---|---|---|---|
-  | Gemini (only) | `gemini-3.8-flash`, retry `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens (measured with Flash-Lite) |
+  | Gemini (only) | `gemini-3.8-flash`, retry `gemini-3.5-flash-lite` | 12,000 | 800 | all found records; real input about 4.6–6.8K tokens (measured with Flash-Lite, before #37: summary + question + excerpt; now far less) |
 
   On a 5xx or 429 of Flash: one retry with Flash-Lite after 1 s, only if the deadline still leaves it 5 s (`ask.retry`);
   timeouts and invalid output are not retried. Flash rejects thinking level `minimal`, so it runs with `low`.

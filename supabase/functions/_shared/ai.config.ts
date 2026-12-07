@@ -69,7 +69,7 @@ export const aiConfig = {
     quota: {
       userPerDay: 20, // per client (HMAC of the IP; all requests without a usable address share one subject)
       globalPerDay: 150,
-      // Refunds of `ai_unavailable` answers per UTC day (proposed 2026-12-07, owner to confirm): without a cap a
+      // Refunds of `ai_unavailable` answers per UTC day (owner decision 2026-12-07): without a cap a
       // question that fails again and again would make provider calls without counting, so 20 / 150 would no longer
       // bound them. Past a cap the unit simply stays counted.
       refunds: { userPerDay: 5, globalPerDay: 50 },
@@ -80,11 +80,9 @@ export const aiConfig = {
       maxHints: 12, // known entities named in the question, passed to the model
       maxSynonymRows: 1000, // the PostgREST row cap; the vocabulary is far smaller
     },
-    // What of each record goes into the model's context (characters)
+    // The model's context. Of each record it gets ONLY the «коротко» the site shows (catalogConfig.summaryChars, #37):
+    // no commenter question, no text_clean.
     context: {
-      summaryChars: 600,
-      questionChars: 200,
-      excerptChars: 700, // of text_clean: never the full text
       neighbourTopHits: 3, // previous / next fragments only for the first N transcript hits, while the budget allows
     },
     promptMaxClaims: 7, // asked of the model: 4 Ukrainian claims took 471 of the 800 output tokens
