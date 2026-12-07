@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { before, beforeEach, test } from 'node:test';
+import { aiConfig } from '../functions/_shared/ai.config.ts';
 import { refundQuestion, reserveQuestion } from '../functions/ask/quota.ts';
 
 const migrations = join(import.meta.dirname, '..', 'migrations');
@@ -32,7 +33,7 @@ const rpc = (name: string, args: Record<string, unknown>): Promise<unknown> =>
     if (name === 'ask_quota_reserve') {
       return (await one<{ r: unknown }>('select public.ask_quota_reserve($1, $2, $3) as r', [args.p_user, args.p_user_day_limit, args.p_global_day_limit])).r;
     }
-    if (name === 'ask_quota_refund') return (await one<{ r: unknown }>('select public.ask_quota_refund($1) as r', [args.p_reservation])).r;
+    if (name === 'ask_quota_refund') return (await one<{ r: unknown }>('select public.ask_quota_refund($1, $2, $3) as r', [args.p_reservation, args.p_user_refund_limit, args.p_global_refund_limit])).r;
     throw new Error(name);
   });
 const counts = async (user: string) =>
@@ -86,7 +87,7 @@ test('unknown and expired ids change nothing', async () => {
   await db.exec(`update public.ask_reservations set created_at = now() - interval '2 hours'`);
   assert.equal(await refundQuestion(rpc, r.id), null);
   assert.deepEqual(await counts('user-d'), { u: 1, g: 1, open: 1 });
-  await assert.rejects(rpc('ask_quota_refund', { p_reservation: null }), /invalid refund arguments/);
+  await assert.rejects(rpc('ask_quota_refund', { p_reservation: null, p_user_refund_limit: 5, p_global_refund_limit: 50 }), /invalid refund arguments/);
 });
 
 test('many requests: N refunds (each id several times, plus foreign ids) give back exactly the N reservations, never below zero', async () => {
@@ -106,10 +107,43 @@ test('many requests: N refunds (each id several times, plus foreign ids) give ba
 
 test('the table and the refund stay service role only; the table has no direct access even for the service role', async () => {
   for (const role of ['anon', 'authenticated'] as const) {
-    await assert.rejects(as(role, () => db.exec(`select public.ask_quota_refund('00000000-0000-4000-8000-000000000000')`)), /permission denied/);
+    await assert.rejects(as(role, () => db.exec(`select public.ask_quota_refund('00000000-0000-4000-8000-000000000000', 5, 50)`)), /permission denied/);
     await assert.rejects(as(role, () => db.exec(`select public.ask_quota_reserve('x', 20, 150)`)), /permission denied/);
     await assert.rejects(as(role, () => db.exec('select * from public.ask_reservations')), /permission denied/);
   }
   await assert.rejects(as('service_role', () => db.exec('select * from public.ask_reservations')), /permission denied/);
   await assert.rejects(as('service_role', () => db.exec(`insert into public.ask_reservations (subject, window_start) values ('x', now())`)), /permission denied/);
+});
+
+test('daily refund caps: past the per-user cap (or the global one) the unit stays counted; caps come from config', async () => {
+  const { userPerDay, globalPerDay } = aiConfig.ask.quota.refunds;
+  assert.ok(userPerDay > 0 && userPerDay < aiConfig.ask.quota.userPerDay);
+  assert.ok(globalPerDay >= userPerDay && globalPerDay < aiConfig.ask.quota.globalPerDay);
+  const ids: string[] = [];
+  for (let i = 0; i <= userPerDay; i++) {
+    const r = await reserveQuestion(rpc, 'user-g');
+    ids.push(r.status === 'ok' ? r.id : assert.fail());
+  }
+  const out = [];
+  for (const id of ids) out.push(await refundQuestion(rpc, id));
+  assert.equal(out.filter((q) => q !== null).length, userPerDay);
+  assert.equal(out.at(-1), null, 'the one past the cap is not refunded');
+  assert.deepEqual(await counts('user-g'), { u: 1, g: 1, open: 1 });
+  // the global cap, independent of the subject
+  await db.exec(`update public.rate_limits set count = ${globalPerDay} where bucket = 'ask_refund_global_day'`);
+  const r = await reserveQuestion(rpc, 'user-h');
+  assert.ok(r.status === 'ok');
+  assert.equal(await refundQuestion(rpc, r.id), null);
+  assert.deepEqual(await counts('user-h'), { u: 1, g: 2, open: 2 });
+});
+
+test('a refund carries today’s state even for a reservation counted yesterday', async () => {
+  const r = await reserveQuestion(rpc, 'user-i');
+  assert.ok(r.status === 'ok');
+  await db.exec(`update public.ask_reservations set window_start = window_start - interval '1 day';
+                 update public.rate_limits set window_start = window_start - interval '1 day'`);
+  await reserveQuestion(rpc, 'user-i'); // today's unit
+  const q = await refundQuestion(rpc, r.id);
+  assert.equal(q?.user_remaining, 19, 'today: one counted');
+  assert.ok(Date.parse(q!.resets_at) > Date.now());
 });

@@ -69,6 +69,10 @@ export const aiConfig = {
     quota: {
       userPerDay: 20, // per client (HMAC of the IP; all requests without a usable address share one subject)
       globalPerDay: 150,
+      // Refunds of `ai_unavailable` answers per UTC day (proposed 2026-12-07, owner to confirm): without a cap a
+      // question that fails again and again would make provider calls without counting, so 20 / 150 would no longer
+      // bound them. Past a cap the unit simply stays counted.
+      refunds: { userPerDay: 5, globalPerDay: 50 },
     },
     retrieval: {
       topK: 15, // records from search_documents for one question (<= catalogConfig.maxSources)

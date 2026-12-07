@@ -36,13 +36,16 @@ const setup = (o: Options = {}) => {
   const sleeps: number[] = [];
   const open = new Set<string>(); // issued, not yet refunded reservations (mirrors ask_reservations)
   let issued = 0;
+  let refunded = 0; // one subject in these tests: mirrors the per-user daily refund cap
   const fakeFetch = (async (url: unknown, init: RequestInit) => {
     const name = String(url).split('/rpc/')[1] ?? String(url);
     const args = (init.body ? JSON.parse(String(init.body)) : {}) as Record<string, unknown>;
     if (name === 'ask_quota_refund') {
       refunds.push({ name, args });
       if (o.refundReply) return o.refundReply();
-      if (!open.delete(String(args.p_reservation))) return new Response(JSON.stringify({ refunded: false }));
+      if (!open.has(String(args.p_reservation)) || refunded >= Number(args.p_user_refund_limit)) return new Response(JSON.stringify({ refunded: false }));
+      open.delete(String(args.p_reservation));
+      refunded += 1;
       state.user -= 1;
       state.global -= 1;
       return new Response(JSON.stringify({ refunded: true, status: 'ok', user_used: state.user, global_used: state.global, resets_at: '2026-12-05T00:00:00+00:00' }));
@@ -380,7 +383,9 @@ test('503 twice: ai_unavailable, both attempts recorded, exactly one refund of t
   assert.deepEqual(t.models, [PRIMARY, RETRY]);
   assert.deepEqual(askLog(t)[0]!.p_attempts, ['gemini:http:503', 'gemini:http:503']);
   assert.equal(t.refunds.length, 1);
-  assert.deepEqual(Object.keys(t.refunds[0]!.args), ['p_reservation']);
+  assert.deepEqual(Object.keys(t.refunds[0]!.args).sort(), ['p_global_refund_limit', 'p_reservation', 'p_user_refund_limit']);
+  assert.equal(t.refunds[0]!.args.p_user_refund_limit, aiConfig.ask.quota.refunds.userPerDay);
+  assert.equal(t.refunds[0]!.args.p_global_refund_limit, aiConfig.ask.quota.refunds.globalPerDay);
   assert.equal(t.refunds[0]!.args.p_reservation, '00000000-0000-4000-8000-000000000001');
   assert.equal(b.quota.user_remaining, userPerDay, 'the response carries the quota after the refund');
   assert.deepEqual([t.state.user, t.state.global], [0, 0]);
@@ -427,7 +432,7 @@ test('ok and not_found answers are never refunded', async () => {
 
 test('parallel failed requests: each refunds only its own reservation, once; the counters never go below zero', async () => {
   const t = withModels(status(503), status(503));
-  const n = 6;
+  const n = aiConfig.ask.quota.refunds.userPerDay;
   const answers = await Promise.all(Array.from({ length: n }, () => t.post({ question: 'калій' }).then(read)));
   assert.ok(answers.every((b) => b.status === 'ai_unavailable'));
   assert.equal(t.refunds.length, n);
@@ -452,4 +457,15 @@ test('an ok reservation without a reservation id fails closed before any model c
   assert.throws(() => toReservation({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00Z' }));
   assert.throws(() => toReservation({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00Z', reservation: 'x' }));
   assert.doesNotThrow(() => toReservation({ status: 'user_limit', user_used: 20, global_used: 1, resets_at: '2026-12-05T00:00:00Z', reservation: null }));
+});
+
+test('past the daily refund cap a failed question stays counted, and the answer says so', async () => {
+  const t = withModels(status(503), status(503));
+  const cap = aiConfig.ask.quota.refunds.userPerDay;
+  let last!: AskResponse;
+  for (let i = 0; i <= cap; i++) last = await read(await t.post({ question: 'калій' }));
+  assert.equal(last.status, 'ai_unavailable');
+  assert.equal(last.quota.user_remaining, userPerDay - 1);
+  assert.equal(t.state.user, 1);
+  assert.equal(t.logs.at(-1)?.refunded, false);
 });

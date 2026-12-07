@@ -322,7 +322,9 @@ every question on a production build ends as «не вдалося отрима�
   transaction under an advisory lock, before anything costs provider quota. Only a question that ends `ai_unavailable`
   gets its unit back: `ask_quota_refund` (service role only, migration `20261207130000`) deletes that request's own row of
   `ask_reservations` and decrements the counters only if it found it, so never twice and never more than was reserved
-  (owner decision 2026-12-07). A limit that is already reached is refused without taking the lock. If the database does
+  (owner decision 2026-12-07), within daily refund caps (`ask.quota.refunds`: 5 per user, 50 in total; past a cap the
+  unit stays counted, so 20 / 150 still bound provider calls). A limit that is already reached is refused without taking
+  the lock. If the database does
   not answer, `ask` answers `503` and calls nothing. There is no per-minute limit (owner decision).
 - **Time limits**: one deadline for everything up to the answer (`ask.deadlineMs`, 28 s; a call cut by it counts as a
   timeout, so the reply is `ai_unavailable`), then 2 s for `ai_log` and the refund, side by side (`ask.logTimeoutMs`). The site waits 40 s
@@ -375,7 +377,9 @@ every question on a production build ends as «не вдалося отрима�
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, optional `ALLOWED_ORIGINS`).
-  `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) `20261204160000` (dispute review) and `20261207120000` (ai_log attempts) are applied; `20261207130000` (quota refund) is applied after its PR is merged. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
+  `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) `20261204160000` (dispute review) and `20261207120000` (ai_log attempts) are applied; `20261207130000` (quota refund) is applied after its PR is merged. **Order: apply `20261207130000` BEFORE deploying an
+  `ask` that expects it** (the new `ask` refuses a reservation without an id, and the old database function counts the unit
+  first, so a function deployed too early answers 503 and spends a unit per question). After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
 ### AI answer check (manual)
 

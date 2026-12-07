@@ -49,11 +49,15 @@ export const reserveQuestion = async (rpc: ReturnType<typeof serviceRpc>, user: 
 };
 
 /**
- * Gives back the user + global unit of one reservation (`ask_quota_refund`; the database makes it once at most).
- * The quota state after the refund, or null when nothing was refunded (unknown, already refunded or expired id).
+ * Gives back the user + global unit of one reservation (`ask_quota_refund`; the database makes it once at most, within
+ * the daily refund caps). Today's quota state after the refund, or null when nothing was refunded (unknown, already
+ * refunded or expired id, or a cap reached).
  */
 export const refundQuestion = async (rpc: ReturnType<typeof serviceRpc>, id: string): Promise<Quota | null> => {
-  const r = asRecord(await rpc('ask_quota_refund', { p_reservation: id }));
+  const { userPerDay, globalPerDay } = aiConfig.ask.quota.refunds;
+  const r = asRecord(
+    await rpc('ask_quota_refund', { p_reservation: id, p_user_refund_limit: userPerDay, p_global_refund_limit: globalPerDay }),
+  );
   if (r.refunded === false) return null;
   if (r.refunded !== true || r.status !== 'ok') throw new Unavailable();
   return toQuota(r);
