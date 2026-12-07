@@ -46,12 +46,16 @@ const retryable = (reply: Extract<ModelReply, { ok: false }>): boolean => {
   return reply.status !== undefined && (reply.status === 429 || (reply.status >= 500 && reply.status <= 599));
 };
 
-/** The same model again, its timeout cut to what the deadline leaves after the pause; null = no room for a retry. */
-const retryOf = (p: ProviderConfig, deadlineAt: number): ProviderConfig | null => {
+/**
+ * The same model again after `waitMs`, its timeout cut to what the deadline leaves after the pause; null = no room.
+ * The pause is the configured backoff, or the provider's own Retry-After when it is longer (at most 3 s, see retryable).
+ */
+const retryOf = (p: ProviderConfig, deadlineAt: number, reply: Extract<ModelReply, { ok: false }>): { again: ProviderConfig; waitMs: number } | null => {
   const { backoffMs, minTimeoutMs } = aiConfig.ask.retry;
-  const left = deadlineAt - Date.now() - backoffMs;
+  const waitMs = Math.max(backoffMs, reply.retryAfterMs ?? 0);
+  const left = deadlineAt - Date.now() - waitMs;
   if (left < minTimeoutMs) return null;
-  return { ...p, timeoutMs: Math.min(p.timeoutMs, left) };
+  return { again: { ...p, timeoutMs: Math.min(p.timeoutMs, left) }, waitMs };
 };
 
 /**
@@ -79,10 +83,10 @@ export const generate = async (
     let reply = await callModel(fetcher, p, keys[p.id], request);
     if (!reply.ok && retryable(reply)) {
       failed(p, reply);
-      const again = retryOf(p, deadlineAt);
-      if (!again) continue;
-      await sleep(aiConfig.ask.retry.backoffMs);
-      reply = await callModel(fetcher, again, keys[p.id], request); // the same model, the same request
+      const retry = retryOf(p, deadlineAt, reply);
+      if (!retry) continue;
+      await sleep(retry.waitMs);
+      reply = await callModel(fetcher, retry.again, keys[p.id], request); // the same model, the same request
     }
     if (!reply.ok) {
       failed(p, reply);

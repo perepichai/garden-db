@@ -423,6 +423,35 @@ test('no retry when the provider asks to wait longer than 3 s (Retry-After heade
   const short = withModel([() => new Response('{}', { status: 503, headers: { 'retry-after': '2' } }), modelOk]);
   assert.equal((await read(await short.post({ question: 'калій' }))).status, 'ok');
   assert.equal(short.calls(), 2);
+  assert.deepEqual(short.sleeps, [2000], 'the pause honours the provider’s shorter-than-3-s wait');
+});
+
+test('a model call cut by the overall deadline counts as a timeout and is not retried (no room left)', async () => {
+  const names: string[] = [];
+  const fake = (async (url: unknown, init: RequestInit) => {
+    const target = String(url);
+    const name = target.includes(':generateContent') ? 'model' : (target.split('/rpc/')[1] ?? 'select');
+    names.push(name);
+    const reply = (x: unknown) => new Response(JSON.stringify(x));
+    if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00', reservation: RID });
+    if (name === 'ask_quota_refund') return reply({ refunded: true, status: 'ok', user_used: 0, global_used: 0, resets_at: '2026-12-05T00:00:00+00:00' });
+    if (name === 'ask_embedding_reserve') return reply('user_limit');
+    if (name === 'search_documents') return reply([{ id: 11 }]);
+    if (name === 'ask_context') return reply({ documents: [RECORD], disputes: [] });
+    if (name === 'model') return hang(init);
+    return name === 'ask_log_add' ? new Response(null, { status: 204 }) : reply(name === 'select' ? [] : null);
+  }) as typeof fetch;
+  const logs: Record<string, unknown>[] = [];
+  const sleeps: number[] = [];
+  const handler = createHandler(
+    { env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'service', hmacSecret: 'secret', geminiKey: 'k', groqKey: '', extraOrigins: [] }, fetch: fake, log: (e) => logs.push(e), sleep: async (ms) => void sleeps.push(ms) },
+    { deadlineMs: 300, logTimeoutMs: 500 },
+  );
+  const b = await read(await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question: 'калій' }) })));
+  assert.equal(b.status, 'ai_unavailable');
+  assert.equal(names.filter((n) => n === 'model').length, 1);
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(logs.find((e) => e.ev === 'ask')?.attempts, ['gemini:timeout']);
 });
 
 test('the retry sends the same request to the same model', async () => {

@@ -11,7 +11,7 @@ Part of the project instructions: [CLAUDE.md](../../CLAUDE.md) (its rules apply 
 7. ai_log: question, source_ids, provider, not_found, name_flag (boolean), attempts (one reason code per failed provider attempt, e.g. `gemini:http:503`, `gemini:timeout`, `gemini:invalid`; codes only, never response bodies), time. No IP and no personal data.
 8. Time: the server has an overall deadline (`ask.deadlineMs` + `ask.logTimeoutMs`; the ai_log write and the refund share the second limit, side by side) well below the site's own limit for `ask` (`appConfig.askTimeoutMs`), or the user loses a counted question to a client timeout. The site never retries an `ask` request.
 
-**Later:** Groq (Free plan only) as a second provider: the code is kept, disabled by `ask.providers` in `ai.config.ts`; before enabling it, check the CURRENT official docs for structured output and free-tier limits (do not rely on memory; confirm on the account's Limits page) and verify with one real call counted against the daily budget (not done yet).
+**Later:** Groq (Free plan only) as a second provider: the code is kept, disabled by `ask.providers` in `ai.config.ts`; before enabling it, check the CURRENT official docs for structured output and free-tier limits (do not rely on memory; confirm on the account's Limits page) and verify with one real call counted against the daily budget (not done yet). The retry applies to every enabled provider: with Gemini's two attempts using up to ~25 s, re-check the deadline split before enabling a second provider.
 
 ## Model output and free text
 
