@@ -1,7 +1,8 @@
 // The context of ONE model call, within the provider's input budget in TOKENS. Pure.
 //
 // What the model gets of a record (#37, owner decision 2026-12-07): EXACTLY what the site shows of it, the «коротко»
-// summary prefix (sources.ts shownSummary). Never the commenter's question, never text_clean: a claim must be checkable
+// summary prefix (sources.ts shownSummary; the one difference: `<` / `>` reach the model as `‹` / `›`, so a source
+// cannot forge the block delimiters). Never the commenter's question, never text_clean: a claim must be checkable
 // on the site. Retrieval still searches the full text; only the context of the call is the shown summary.
 //
 // Selection order (owner constraints, PR 11):
@@ -48,12 +49,12 @@ export const assemble = (context: readonly ContextEntry[], budgetTokens: number,
   const entries: ContextEntry[] = [];
   const blocks: string[] = [];
   let used = 0;
-  let noSummary = 0;
+  const noSummary = new Set<number>(); // record ids, so a neighbour of several hits counts once
   /** 'added' | 'empty' (no shown summary: skipped, the pass goes on) | 'full' (over the budget: the pass ends). */
   const add = (e: ContextEntry): 'added' | 'empty' | 'full' => {
     const block = renderEntry(entries.length + 1, e.doc);
     if (block === null) {
-      noSummary++;
+      noSummary.add(e.doc.id);
       return 'empty';
     }
     const cost = estimateTokens(`${block}\n`, charsPerToken);
@@ -81,6 +82,6 @@ export const assemble = (context: readonly ContextEntry[], budgetTokens: number,
     entries,
     text: blocks.join('\n'),
     tokens: used,
-    cut: { found: found.length, foundIncluded, neighbours: neighbours.length, neighboursIncluded, noSummary },
+    cut: { found: found.length, foundIncluded, neighbours: neighbours.length, neighboursIncluded, noSummary: noSummary.size },
   };
 };

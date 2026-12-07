@@ -142,6 +142,25 @@ test('context: a record whose site shows no summary is not given to the model; t
   assert.ok(!a.text.includes('лише повний текст'));
 });
 
+test('context: the delimiter guard is the one difference from the shown summary; an empty neighbour counts once', () => {
+  const d = doc(1, { key_facts: 'Кислотність pH < 6 шкодить, > 7.5 теж' });
+  assert.ok(renderEntry(1, d)!.includes('summary: Кислотність pH ‹ 6 шкодить, › 7.5 теж\n'));
+  assert.equal(toSourceRef(d)!.summary, 'Кислотність pH < 6 шкодить, > 7.5 теж');
+  const hits = [doc(1), doc(2)];
+  const empty = doc(100, { key_facts: '', neighbor_of: [1, 2] });
+  const a = assemble(buildContext([1, 2], [...hits, empty]), 100_000, 3);
+  assert.deepEqual([a.entries.length, a.cut.noSummary], [2, 1]);
+});
+
+test('a claim that restates the shown summary is kept; one copying the hidden full text is dropped', () => {
+  const words = Array.from({ length: 30 }, (_, i) => `слово${i}`).join(' ');
+  const g = ground([doc(11, { key_facts: words, text_clean: 'інший текст' }), doc(12, { key_facts: 'Підсумок 12', text_clean: words.replace(/слово/g, 'термін') })]);
+  const fromSummary = claim('c1', [1], `${words.split(' ').slice(0, 25).join(' ')}.`);
+  assert.equal(finish([fromSummary], [answerBlock('c1')], g).answer.claims.length, 1);
+  const fromHidden = claim('c2', [2], `${words.replace(/слово/g, 'термін').split(' ').slice(0, 25).join(' ')}.`);
+  assert.equal(finish([fromHidden], [answerBlock('c2')], g).answer.claims.length, 0);
+});
+
 test('a name that stands only in the hidden text is not grounded any more: the list falls back to a plain answer', () => {
   // «Лапинс» is in text_clean of the cited record, not in its shown summary
   const g = ground([doc(11, { key_facts: 'Підсумок без назв сортів', text_clean: 'Лапинс добре родить' })]);
