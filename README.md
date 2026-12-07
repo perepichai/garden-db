@@ -371,6 +371,30 @@ every question on a production build ends as «не вдалося отрима�
   → deploy with `--no-verify-jwt` (secrets: `HMAC_SECRET`, `GEMINI_API_KEY`, optional `ALLOWED_ORIGINS`).
   `20261204130000` (quota), `20261204140000` (retrieval), `20261204150000` (ai_log) and `20261204160000` (dispute review) are applied. After a deploy: the 21st question of a day is rejected, and 20 parallel requests do not overshoot.
 
+### AI answer check (manual)
+
+`eval/ask-queries.json`: 20 questions of our own wording, every intent, known disagreements of the sources, one settled
+dispute and two off-topic ones. `npm run eval:ask` lists them and sends nothing; `npm run eval:ask -- --yes` asks the
+**deployed** `ask` with the public key, as the site does (`--only id,id` for some). **It spends quota:** each question is
+counted (20 is one user's whole day) and may call Gemini. It stops on an HTTP error, a reached limit or two
+`ai_unavailable` in a row. «FAIL» = the response contract or a rule is broken (off-topic answered, a link in a claim);
+«warn» = a model or data choice to judge by reading the reply. Full replies go to `data/eval-ask/` (private). By hand:
+read each claim against its source link, and check that disagreements show every version.
+
+### Web bundle size
+
+Production build of 2026-12-05 (after PR 12), raw / estimated transfer:
+
+| chunk | raw | transfer |
+|---|---|---|
+| initial (main + styles) | 302.40 kB | 80.70 kB |
+| `ask-page` (home, lazy) | 121.94 kB | 32.61 kB |
+| shared lazy chunk (loaded with it or with the search page) | 60.48 kB | 16.22 kB |
+| block components, 6 lazy chunks | 0.8–2.6 kB each | ≤ 1.2 kB each |
+| `search-page`, `about-page` | 8.17 / 5.42 kB | 3.09 / 2.17 kB |
+
+Budget (`angular.json`): initial warning 500 kB, error 1 MB.
+
 ## Owner corrections of single cells
 
 Editorial rule for a summary line (`key_facts`, the only text shown publicly): it states only what its own record says.
