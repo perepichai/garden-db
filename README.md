@@ -362,9 +362,10 @@ every question on a production build ends as «не вдалося отрима�
   the vocabulary or the cited sources; «disputed» needs two different texts or a published dispute; missing variety
   attributes are added as `not_found` with labels from `_shared/crops.config.ts`; at most 15 sources. A block that
   fails these checks keeps its claims as a plain answer.
-- **ai_log** (migration `20261204150000`, service role only): question (e-mails, phones and handles removed), cited
-  record ids, provider, `not_found`, `name_flag` (a generic pattern matched the answer; nothing is rewritten), time.
-  No IP, no user id. The function log has codes and counts only.
+- **ai_log** (migrations `20261204150000`, `20261207120000`; service role only): question (e-mails, phones and handles
+  removed), cited record ids, provider, `not_found`, `name_flag` (a generic pattern matched the answer; nothing is
+  rewritten), `attempts` (one reason code per failed provider attempt, e.g. `gemini:http:503`; a check constraint
+  admits codes only), time. No IP, no user id. The function log has codes and counts only.
 - **Deno**: `supabase/functions/ask/deno.json` maps `zod` to `npm:zod@4.6.7` (checked with `deno check` and `deno run`
   under Deno 2.9.6; the hosted runtime is verified at the first deploy).
 - **Rollout** (each step only with the owner's OK): merge → backup → `db push --dry-run --remote` → `db push --remote`
