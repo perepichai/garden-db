@@ -222,6 +222,7 @@ test('sources are capped; claims left without one disappear with their reference
   assert.equal(out.answer.claims.length, 15);
 });
 
+const opts = () => ({ deadlineAt: Date.now() + aiConfig.ask.deadlineMs, sleep: async () => {} });
 const gemini = (output: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] }));
 const groq = (output: unknown) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }], usage: { prompt_tokens: 9 } }));
 const good = { claims: [claim('c1', [1])], blocks: [answerBlock('c1')] };
@@ -235,29 +236,38 @@ test('providers with Groq enabled: Gemini first; 429, timeout, garbage -> Groq; 
       bodies.push(JSON.parse(String(init.body)));
       return String(url).includes('googleapis') ? first() : second();
     }) as typeof fetch;
-    return { out: await generate(fake, { gemini: 'g', groq: 'q' }, retrieval([doc(1)]), 'питання', ['gemini', 'groq']), bodies };
+    return { out: await generate(fake, { gemini: 'g', groq: 'q' }, retrieval([doc(1)]), 'питання', { ...opts(), enabled: ['gemini', 'groq'] }), bodies };
   };
   const ok = await run(async () => gemini(good));
   assert.equal(ok.out.answer?.status, 'ok');
   assert.equal(ok.bodies.length, 1);
   assert.equal(ok.bodies[0].generationConfig.maxOutputTokens, 800);
   assert.equal(ok.bodies[0].generationConfig.responseFormat.text.mimeType, 'APPLICATION_JSON');
-  for (const [first, code] of [
-    [async () => new Response('x', { status: 429 }), 'gemini:rate:429'],
-    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
-    [async () => new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), 'gemini:invalid'],
+  // a 429 is retried once with Gemini's second model first (#35); a timeout or garbage goes straight to Groq
+  for (const [first, codes] of [
+    [async () => new Response('x', { status: 429 }), ['gemini:rate:429', 'gemini:rate:429']],
+    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout']],
+    [async () => new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), ['gemini:invalid']],
   ] as const) {
     const r = await run(first as () => Promise<Response>);
     assert.ok(r.out.answer && 'provider' in r.out && r.out.provider === 'groq');
-    assert.deepEqual(r.out.attempts, [code]);
-    assert.equal(r.bodies[1].response_format.json_schema.strict, true);
-    assert.equal(r.bodies[1].max_completion_tokens, 800);
+    assert.deepEqual(r.out.attempts, codes);
+    const groqBody = r.bodies.at(-1);
+    assert.equal(groqBody.response_format.json_schema.strict, true);
+    assert.equal(groqBody.max_completion_tokens, 800);
   }
-  const none = await run(async () => new Response('x', { status: 500 }), async () => new Response('x', { status: 413 }));
+  // Groq has no second model: its 413 / 5xx is not retried
+  const none = await run(async () => new Response('x', { status: 500 }), async () => new Response('x', { status: 503 }));
   assert.equal(none.out.answer, null);
-  assert.deepEqual(none.out.attempts, ['gemini:http:500', 'groq:rate:413']);
-  const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x', ['gemini', 'groq']);
+  assert.deepEqual(none.out.attempts, ['gemini:http:500', 'gemini:http:500', 'groq:http:503']);
+  assert.equal(none.bodies.length, 3);
+  const noKey = await generate((async () => assert.fail('no call without a key')) as unknown as typeof fetch, { gemini: '', groq: '' }, retrieval([doc(1)]), 'x', { ...opts(), enabled: ['gemini', 'groq'] });
   assert.equal(noKey.answer, null);
+});
+
+test('generate refuses to run without the request deadline (no silent unbounded retry)', async () => {
+  const fake = (async () => assert.fail('no call')) as unknown as typeof fetch;
+  await assert.rejects(generate(fake, { gemini: 'g', groq: '' }, retrieval([doc(1)]), 'x', { deadlineAt: Number.NaN }), /deadline/);
 });
 
 test('over the source cap with a variety card: the second pruning keeps the labels and the response stays valid', () => {

@@ -113,7 +113,9 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
     if (name.startsWith('synonyms')) return o.synonyms ? o.synonyms() : ok(synonyms);
     switch (name) {
       case 'ask_quota_reserve':
-        return ok({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00' });
+        return ok({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-05T00:00:00+00:00', reservation: '00000000-0000-4000-8000-000000000001' });
+      case 'ask_quota_refund':
+        return ok({ refunded: true, status: 'ok', user_used: 0, global_used: 0, resets_at: '2026-12-05T00:00:00+00:00' });
       case 'gate_embedding_get':
         return ok(null);
       case 'ask_embedding_reserve':
@@ -130,6 +132,7 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
     env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 'k', hmacSecret: 's', geminiKey: 'g', groqKey: o.groqKey ?? '', extraOrigins: [] },
     fetch: fakeFetch,
     log: (e) => logs.push(e),
+    sleep: async () => {},
   });
   const ask = async (question = 'Саммит на ВСЛ-2') => {
     const res = await handler(new Request('https://x/ask', { method: 'POST', body: JSON.stringify({ question }), headers: { 'cf-connecting-ip': '1.2.3.4' } }));
@@ -143,21 +146,22 @@ const setup = (o: { rows?: unknown; context?: () => Response; reserve?: string; 
 test('Gemini only: when it fails the answer is ai_unavailable and Groq is never called, even with its key set', async () => {
   assert.deepEqual(aiConfig.ask.providers, ['gemini']);
   for (const [model, code] of [
-    [async () => new Response('x', { status: 429 }), 'gemini:rate:429'],
-    [async () => new Response('x', { status: 500 }), 'gemini:http:500'],
-    [async () => new Response('overloaded', { status: 503 }), 'gemini:http:503'],
-    [async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] }, finishReason: 'STOP' }] })), 'gemini:invalid'],
-    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
+    // 429 / 5xx: one retry with the second Gemini model (#35), so two codes and two calls
+    [async () => new Response('x', { status: 429 }), ['gemini:rate:429', 'gemini:rate:429']],
+    [async () => new Response('x', { status: 500 }), ['gemini:http:500', 'gemini:http:500']],
+    [async () => new Response('overloaded', { status: 503 }), ['gemini:http:503', 'gemini:http:503']],
+    [async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] }, finishReason: 'STOP' }] })), ['gemini:invalid']],
+    [async () => Promise.reject(new DOMException('t', 'TimeoutError')), ['gemini:timeout']],
   ] as const) {
     const t = setup({ model, groqKey: 'made-up' });
     const r = await t.ask();
     assert.equal(r.status, 'ai_unavailable');
     assert.deepEqual([r.claims, r.blocks, r.sources], [[], [], []]);
-    assert.deepEqual(t.logs.at(-1)!.attempts, [code]);
-    assert.equal(t.urls.filter((u) => u.includes(':generateContent')).length, 1);
+    assert.deepEqual(t.logs.at(-1)!.attempts, code);
+    assert.equal(t.urls.filter((u) => u.includes(':generateContent')).length, code.length);
     assert.ok(!t.urls.some((u) => u.includes('groq')));
     assert.equal(t.call('ask_log_add')!.args.p_provider, 'none');
-    assert.deepEqual(t.call('ask_log_add')!.args.p_attempts, [code]); // the record keeps the reason, as a code only
+    assert.deepEqual(t.call('ask_log_add')!.args.p_attempts, code); // the record keeps the reason, as a code only
     assert.ok(!JSON.stringify([t.call('ask_log_add')!.args, t.logs]).match(/overloaded|not json/), 'no response body');
   }
 });
@@ -222,7 +226,8 @@ test('missing hints cost nothing; a failed retrieval answers ai_unavailable with
     const r = await t.ask();
     assert.equal(r.status, 'ai_unavailable');
     assert.deepEqual(r.sources, []);
-    assert.equal(r.quota.user_remaining, aiConfig.ask.quota.userPerDay - 1);
+    assert.equal(r.quota.user_remaining, aiConfig.ask.quota.userPerDay, 'ai_unavailable: the unit is given back');
+    assert.ok(t.call('ask_quota_refund'));
     assert.deepEqual(t.logs.map((l) => l.ev), ['error', 'ask']);
   }
   const broken = setup({ rows: { message: 'x' } });

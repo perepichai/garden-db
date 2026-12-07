@@ -18,11 +18,13 @@ export interface ProviderConfig {
 const models: readonly ProviderConfig[] = [
   {
     id: 'gemini',
-    model: 'gemini-3.5-flash-lite',
+    // Stable, Free tier «Free of charge» (pricing page, read 2026-12-07). It rejects thinking level `minimal`.
+    // Owner decision 2026-12-07: Flash first, Flash-Lite as the one retry (`ask.retry`).
+    model: 'gemini-3.8-flash',
     inputBudgetTokens: 12_000,
     maxOutputTokens: 800,
     charsPerToken: 3,
-    thinking: 'minimal',
+    thinking: 'low',
     timeoutMs: 20_000,
     // The docs publish NO per-model free-tier numbers: they are shown per project in AI Studio (aistudio.google.com/rate-limit).
     limits: { rpm: null, rpd: null, tpm: null, tpd: null },
@@ -62,7 +64,8 @@ export const aiConfig = {
     deadlineMs: 28_000,
     logTimeoutMs: 2_000,
     // Answers per UTC day (owner decision 2026-12-04, TEMPORARY). The ONLY place with these numbers: the UI gets them
-    // from the quota state of every `ask` response. A question is counted before the LLM call and never refunded.
+    // from the quota state of every `ask` response. A question is counted before the LLM call; the unit is given back
+    // (user and global, once) only when the final status is `ai_unavailable` (owner decision 2026-12-07, #36).
     quota: {
       userPerDay: 20, // per client (HMAC of the IP; all requests without a usable address share one subject)
       globalPerDay: 150,
@@ -85,5 +88,15 @@ export const aiConfig = {
     // Enabled providers, in fallback order. Gemini only (owner decision 2026-12-05); Groq is added here later.
     providers: ['gemini'] as readonly ProviderConfig['id'][],
     models,
+    // One retry of a provider after a 5xx or 429 reply (#35, owner decision 2026-12-07), with a second model of the same
+    // provider (same key, same input budget), after a short pause, only while the request's deadline leaves it at
+    // least `minTimeoutMs`. Timeouts and invalid output are not retried.
+    retry: {
+      backoffMs: 1_000,
+      minTimeoutMs: 5_000,
+      models: { gemini: { model: 'gemini-3.5-flash-lite', thinking: 'minimal' } } as Partial<
+        Record<ProviderConfig['id'], Pick<ProviderConfig, 'model' | 'thinking'>>
+      >,
+    },
   },
 } as const;

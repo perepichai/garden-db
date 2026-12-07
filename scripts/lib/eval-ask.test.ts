@@ -58,7 +58,7 @@ test('run against the real handler: its reply is read without failures', async (
     env: { supabaseUrl: 'https://p.supabase.co', serviceKey: 's', hmacSecret: 'h', geminiKey: '', groqKey: '', extraOrigins: [] },
     fetch: (async (url: unknown) => {
       const name = String(url).split('/rpc/')[1];
-      if (name === 'ask_quota_reserve') return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-06T00:00:00+00:00' }));
+      if (name === 'ask_quota_reserve') return new Response(JSON.stringify({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-06T00:00:00+00:00', reservation: '00000000-0000-4000-8000-000000000001' }));
       return new Response(JSON.stringify(name === 'search_documents' || !name ? [] : null));
     }) as typeof fetch,
     log: () => {},
@@ -81,7 +81,7 @@ test('run against the real handler: an answer of the model is read without failu
       const target = String(url);
       if (target.includes(':generateContent')) return reply({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' }] });
       const name = target.split('/rpc/')[1];
-      if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-08T00:00:00+00:00' });
+      if (name === 'ask_quota_reserve') return reply({ status: 'ok', user_used: 1, global_used: 1, resets_at: '2026-12-08T00:00:00+00:00', reservation: '00000000-0000-4000-8000-000000000001' });
       if (name === 'ask_embedding_reserve') return reply('user_limit');
       if (name === 'search_documents') return reply([{ id: 11 }]);
       if (name === 'ask_context') return reply({ documents: [record], disputes: [] });
