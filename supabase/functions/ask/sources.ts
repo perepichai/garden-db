@@ -19,11 +19,19 @@ const name = (s: string | null): string | null => {
 };
 
 /**
+ * The «коротко» of a record exactly as the site shows it (search snippet and «Звідки це»): the summary prefix of
+ * `catalogConfig.summaryChars`. It is ALSO all the model gets of the record (#37), so every claim can be checked on the
+ * site. Null = an empty summary.
+ */
+export const shownSummary = (d: Pick<ContextDoc, 'key_facts'>): string | null =>
+  (d.key_facts ?? '').trim() === '' ? null : truncateSummary(d.key_facts);
+
+/**
  * Null when the record cannot be a source (no https link, or a field outside the contract): nothing may cite it.
  * The summary is the same cut as the search snippet; an empty one is a valid state.
  */
 export const toSourceRef = (d: ContextDoc): SourceRef | null => {
-  const summary = (d.key_facts ?? '').trim() === '' ? null : truncateSummary(d.key_facts);
+  const summary = shownSummary(d);
   const parsed = sourceRefSchema.safeParse({
     id: d.id,
     source_name: name(d.source_name),

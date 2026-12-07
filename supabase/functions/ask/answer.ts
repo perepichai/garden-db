@@ -9,7 +9,7 @@ import { excerpt } from './context.ts';
 import type { SynonymRow } from './entities.ts';
 import { dropNulls } from './provider-schema.ts';
 import type { ContextEntry, Dispute } from './retrieval.ts';
-import { toSourceRef } from './sources.ts';
+import { shownSummary, toSourceRef } from './sources.ts';
 import { copiesSource, nameFlag, plainText, words } from './text.ts';
 
 export interface Grounding {
@@ -74,8 +74,10 @@ const prepareClaims = (raw: unknown, entries: readonly ContextEntry[]): Obj[] =>
     if (!isObj(item) || typeof item.text !== 'string') return [];
     const cited = [...new Set(list(item.source_ids))].flatMap((n) => (typeof n === 'number' ? (entries[n - 1] ?? []) : []));
     if (cited.length === 0) return [];
-    // against everything the model was given: a passage copied from an uncited source is a copy too
-    if (copiesSource(item.text, entries.flatMap((e) => [e.doc.text_clean, e.doc.question ?? '']))) return [];
+    // against the full texts behind the sources (a passage copied from an uncited source is a copy too). NOT against
+    // the shown summary: it is already public as «коротко», and it is now all the model gets, so a close restatement
+    // of it is the expected answer, not a reproduction of a third-party passage (#37).
+    if (copiesSource(item.text, entries.map((e) => e.doc.text_clean))) return [];
     const source_ids = [...new Set(cited.flatMap((e) => e.source_ids))].slice(0, c.maxSourcesPerClaim);
     const qualifier = typeof item.qualifier === 'string' ? bareCondition(item.qualifier) : '';
     const { qualifier: _, ...rest } = item;
@@ -146,7 +148,9 @@ export const finishAnswer = (output: unknown, g: Grounding): Finished => {
   for (const e of g.entries) {
     for (const ref of e.refs) {
       refs.set(ref.id, ref);
-      textOf.set(ref.id, `${e.doc.key_facts ?? ''}\n${e.doc.question ?? ''}\n${e.doc.text_clean}\n${e.doc.media_title ?? ''}`);
+      // what the site shows of the record (#37): a name the model writes must stand there, not only in the hidden text.
+      // The media title is not sent to the model, but the site shows it in the source line, so a name in it is checkable.
+      textOf.set(ref.id, `${shownSummary(e.doc) ?? ''}\n${e.doc.media_title ?? ''}`);
       hashOf.set(ref.id, e.doc.content_hash);
     }
   }
