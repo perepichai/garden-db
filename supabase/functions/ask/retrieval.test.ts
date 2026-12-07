@@ -145,6 +145,8 @@ test('Gemini only: when it fails the answer is ai_unavailable and Groq is never 
   for (const [model, code] of [
     [async () => new Response('x', { status: 429 }), 'gemini:rate:429'],
     [async () => new Response('x', { status: 500 }), 'gemini:http:500'],
+    [async () => new Response('overloaded', { status: 503 }), 'gemini:http:503'],
+    [async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] }, finishReason: 'STOP' }] })), 'gemini:invalid'],
     [async () => Promise.reject(new DOMException('t', 'TimeoutError')), 'gemini:timeout'],
   ] as const) {
     const t = setup({ model, groqKey: 'made-up' });
@@ -155,6 +157,8 @@ test('Gemini only: when it fails the answer is ai_unavailable and Groq is never 
     assert.equal(t.urls.filter((u) => u.includes(':generateContent')).length, 1);
     assert.ok(!t.urls.some((u) => u.includes('groq')));
     assert.equal(t.call('ask_log_add')!.args.p_provider, 'none');
+    assert.deepEqual(t.call('ask_log_add')!.args.p_attempts, [code]); // the record keeps the reason, as a code only
+    assert.ok(!JSON.stringify([t.call('ask_log_add')!.args, t.logs]).match(/overloaded|not json/), 'no response body');
   }
 });
 
@@ -178,7 +182,7 @@ test('retrieval: quota first, then the ask budget, a server-built search, contex
   assert.equal(t.gemini(), 1);
   const log = t.logs.at(-1)!;
   assert.deepEqual([log.vectors, log.sources, log.context, log.hints, log.provider], ['fresh', 1, 3, 2, 'gemini']);
-  assert.deepEqual(t.call('ask_log_add')!.args, { p_question: 'Саммит на ВСЛ-2', p_source_ids: [2], p_provider: 'gemini', p_not_found: false, p_name_flag: false });
+  assert.deepEqual(t.call('ask_log_add')!.args, { p_question: 'Саммит на ВСЛ-2', p_source_ids: [2], p_provider: 'gemini', p_not_found: false, p_name_flag: false, p_attempts: [] });
   assert.ok(!JSON.stringify([t.logs, r]).includes('Текст-заглушка'));
   assert.ok(!JSON.stringify(t.logs).includes('Саммит'));
 });

@@ -7,9 +7,12 @@ export interface ModelRequest {
   user: string;
 }
 
+/** Why a call failed. MUST match the ai_log.attempts check (migration 20261207120000); ai-log-db.test.ts ties them. */
+export const FAILURE_REASONS = ['rate', 'timeout', 'http', 'invalid'] as const;
+
 export type ModelReply =
   | { ok: true; output: unknown; usage: { input: number | null; output: number | null; thinking: number | null } }
-  | { ok: false; reason: 'rate' | 'timeout' | 'http' | 'invalid'; status?: number; detail?: string };
+  | { ok: false; reason: (typeof FAILURE_REASONS)[number]; status?: number; detail?: string };
 
 interface Wire {
   url: string;

@@ -7,7 +7,7 @@
 //           reservation is not refunded. Errors before a reservation: 400 / 403 / 405 / 413 / 503 { error }.
 // Time: one deadline for everything up to the answer, then a short one for ai_log (ai.config.ts → ask).
 // Logging: only event codes and counts. Never the question, the address, a key or a request body. (ai_log in the
-// database keeps the question, with contact details removed.)
+// database keeps the question, with contact details removed, and the reason code of each failed provider attempt.)
 import { aiConfig } from '../_shared/ai.config.ts';
 import { Unavailable, clientUser, json, openRequest, serviceRpc, serviceSelect, withDeadline } from '../_shared/edge.ts';
 import { askResponseSchema, type AskResponse } from '../_shared/ui-catalog/schemas.ts';
@@ -35,7 +35,14 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
     deps.log({ ev: 'error', kind: e instanceof Unavailable ? 'backend' : 'internal', ms: Date.now() - started });
 
   /** ai_log is a record, not a condition: a failure to write it changes nothing for the user. */
-  const remember = async (question: string, provider: string, status: AskResponse['status'], sourceIds: number[], nameFlag: boolean): Promise<void> => {
+  const remember = async (
+    question: string,
+    provider: string,
+    status: AskResponse['status'],
+    sourceIds: number[],
+    nameFlag: boolean,
+    attempts: readonly string[], // reason codes of the failed provider attempts only («gemini:http:503»)
+  ): Promise<void> => {
     try {
       // its own limit: the request's deadline may already be spent
       await serviceRpc(withDeadline(deps, limits.logTimeoutMs))('ask_log_add', {
@@ -44,6 +51,7 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
         p_provider: provider,
         p_not_found: status === 'not_found',
         p_name_flag: nameFlag,
+        p_attempts: attempts,
       });
     } catch (e) {
       deps.log({ ev: 'error', kind: e instanceof Unavailable ? 'ai_log' : 'internal' });
@@ -53,6 +61,7 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
   /** After the reservation nothing is refunded, so any trouble still answers, with the quota state. */
   const answerTo = async (bounded: AskDeps, question: string, reservation: Reservation, started: number): Promise<Outcome> => {
     if (reservation.status !== 'ok') return noAnswer(LIMITED[reservation.status]);
+    let attempts: string[] = []; // kept for the record even if the answer later breaks the contract
     try {
       const r = await retrieve(bounded, serviceRpc(bounded), serviceSelect(bounded), question);
       const counts = { vectors: r.vectors, context: r.context.length, disputes: r.disputes.length, hints: r.hints.length };
@@ -61,13 +70,14 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
         r.context.length === 0
           ? { answer: { status: 'not_found', claims: [], blocks: [{ view: 'not_found', props: { reason: 'insufficient' } }], sources: [] }, nameFlag: false, provider: 'none', attempts: [] }
           : await generate(bounded.fetch, keys, r, question);
+      attempts = out.attempts;
       if (out.answer === null) {
-        await remember(question, 'none', 'ai_unavailable', [], false);
-        return { ...noAnswer('ai_unavailable'), counts: { ...counts, attempts: out.attempts } };
+        await remember(question, 'none', 'ai_unavailable', [], false, attempts);
+        return { ...noAnswer('ai_unavailable'), counts: { ...counts, attempts } };
       }
       // checked BEFORE it is logged as answered: an answer that breaks the contract becomes `ai_unavailable`
       askResponseSchema.parse({ ...out.answer, quota: reservation.quota });
-      await remember(question, out.provider, out.answer.status, out.answer.sources.map((x) => x.id), out.nameFlag);
+      await remember(question, out.provider, out.answer.status, out.answer.sources.map((x) => x.id), out.nameFlag, attempts);
       return {
         answer: out.answer,
         counts: {
@@ -82,7 +92,7 @@ export const createHandler = (deps: AskDeps, limits: { deadlineMs: number; logTi
       };
     } catch (e) {
       failure(e, started);
-      await remember(question, 'none', 'ai_unavailable', [], false); // a counted question is recorded
+      await remember(question, 'none', 'ai_unavailable', [], false, attempts); // a counted question is recorded
       return noAnswer('ai_unavailable');
     }
   };
